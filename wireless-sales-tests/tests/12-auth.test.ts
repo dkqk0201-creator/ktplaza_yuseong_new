@@ -32,6 +32,9 @@ import { GET as otherGET, POST as otherPOST } from "@/app/api/budget/other/route
 import { GET as spotBulkGET, POST as spotBulkPOST } from "@/app/api/spot/bulk/route";
 import { GET as policyGET, POST as policyPOST } from "@/app/api/budget/policy/route";
 import { GET as extrasGET } from "@/app/api/budget/extras/route";
+import { GET as wiredSalesGET, POST as wiredSalesPOST } from "@/app/api/wired/sales/route";
+import { POST as wiredChangePOST } from "@/app/api/wired/change/route";
+import { GET as wiredHistoryGET } from "@/app/api/wired/history/route";
 import { POST as linkPOST } from "@/app/api/sales/link/route";
 import { GET as boardGET, POST as boardPOST } from "@/app/api/goals/board/route";
 
@@ -73,6 +76,11 @@ const ROUTES: [string, "GET" | "POST", Handler, unknown][] = [
   ["/api/budget/policy", "POST", policyPOST, { op: "undo", requestId: "req-test-000002" }],
   // 2026-11-28 예산 현황 한 번에 조회 (고불비사용 + 기타 예산)
   ["/api/budget/extras?month=2026-10", "GET", extrasGET, undefined],
+  // 2026-11-29 유선관리 (유선 전용 Apps Script — 로그인 확인 전에는 유선 저장소로도 가지 않음)
+  ["/api/wired/sales", "GET", wiredSalesGET, undefined],
+  ["/api/wired/sales", "POST", wiredSalesPOST, { items: [] }],
+  ["/api/wired/change", "POST", wiredChangePOST, { op: "memo", id: "w-00000000-0000", version: 1, status: "확인" }],
+  ["/api/wired/history?id=w-00000000-0000", "GET", wiredHistoryGET, undefined],
 ];
 
 function req(url: string, method: string, body: unknown, headers: Record<string, string>) {
@@ -105,7 +113,7 @@ test("2) 모든 업무 API 파일: 내보낸 GET·POST 의 첫 동작이 require
   const walk = (d: string) => { for (const f of readdirSync(d)) { const p = path.join(d, f); if (statSync(p).isDirectory()) walk(p); else if (f === "route.ts") files.push(p); } };
   walk(path.join(WS, "app/api"));
   const business = files.filter((f) => !f.includes(`${path.sep}auth${path.sep}`));
-  assert.equal(business.length, 18);
+  assert.equal(business.length, 21);
   let handlers = 0;
   for (const f of business) {
     const src = readFileSync(f, "utf8");

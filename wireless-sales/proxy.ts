@@ -12,7 +12,8 @@ import { NextResponse, type NextRequest } from "next/server";
 
 const COOKIE = "__Host-ws_session";
 /** 로그인 없이 열 수 있는 주소 (정확히 이 주소만) */
-const PUBLIC_PATHS = new Set(["/login", "/api/auth/login", "/api/auth/logout"]);
+// manifest.webmanifest: 휴대폰 홈 화면 이름(앱 이름)만 담은 파일 — 고객·판매 정보 없음, 브라우저가 쿠키 없이 받아 감
+const PUBLIC_PATHS = new Set(["/login", "/api/auth/login", "/api/auth/logout", "/manifest.webmanifest"]);
 /* lib/server/auth.ts 와 같은 값 (proxy 는 server-only 모듈을 불러오지 않으므로 따로 적음 — 테스트에서 같은지 확인) */
 const SESSION_TTL_SEC = 8 * 60 * 60;
 const IDLE_TIMEOUT_SEC = 30 * 60;

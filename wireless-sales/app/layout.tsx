@@ -6,10 +6,13 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "무선 판매 관리",
-    template: "%s | 무선 판매 관리",
+    default: "KT플라자 유성점 관리",
+    template: "%s | KT플라자 유성점 관리",
   },
-  description: "휴대폰 매장 무선 판매 실적 입력 및 관리",
+  description: "KT플라자 유성점 무선·유선 판매 관리",
+  applicationName: "KT플라자 유성점 관리",
+  // 휴대폰 홈 화면에 추가했을 때 표시 이름
+  appleWebApp: { capable: true, title: "KT플라자 유성점 관리", statusBarStyle: "default" },
   // 관리자 전용 — 검색엔진에 노출하지 않는다
   robots: { index: false, follow: false },
 };

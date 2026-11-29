@@ -112,9 +112,80 @@ export const NAV_ITEMS: NavItem[] = [
   },
 ];
 
+/*
+ * 유선관리 메뉴 (2026-11-29 1차). 주소는 모두 /wired 아래 — 기존 무선 주소(/, /quick, /budget …)는 그대로.
+ */
+export const WIRED_NAV_ITEMS: NavItem[] = [
+  {
+    href: "/wired/quick",
+    label: "유선 간편등록",
+    icon: (
+      <svg {...iconProps}>
+        <path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z" />
+      </svg>
+    ),
+  },
+  {
+    href: "/wired/sales",
+    label: "유선 판매내역",
+    icon: (
+      <svg {...iconProps}>
+        <rect x="4" y="3" width="16" height="18" rx="2" />
+        <path d="M8 8h8M8 12h8M8 16h5" />
+      </svg>
+    ),
+  },
+  {
+    href: "/wired/open",
+    label: "유선 개통관리",
+    icon: (
+      <svg {...iconProps}>
+        <path d="M4 12a8 8 0 1 0 8-8" />
+        <path d="M4 4v4h4M9 12l2 2 4-4" />
+      </svg>
+    ),
+  },
+  {
+    href: "/wired/memo",
+    label: "유선 점장관리",
+    icon: (
+      <svg {...iconProps}>
+        <path d="M5 4h14v12H9l-4 4z" />
+        <path d="M9 9h6M9 12h4" />
+      </svg>
+    ),
+  },
+  {
+    href: "/wired/budget",
+    label: "유선 예산관리",
+    icon: (
+      <svg {...iconProps}>
+        <rect x="3" y="6" width="18" height="13" rx="2" />
+        <path d="M3 10h18M16 15h2" />
+      </svg>
+    ),
+  },
+  {
+    href: "/wired/stats",
+    label: "유선 실적현황",
+    icon: (
+      <svg {...iconProps}>
+        <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+      </svg>
+    ),
+  },
+];
+
+/** 무선관리 메뉴 = 기존 메뉴 그대로 */
+export const WIRELESS_NAV_ITEMS: NavItem[] = NAV_ITEMS;
+
+export function isWiredPath(pathname: string): boolean {
+  return pathname === "/wired" || pathname.startsWith("/wired/");
+}
+
 /** 현재 주소에 해당하는 메뉴인지 판단 (가장 길게 일치하는 메뉴만 활성) */
 export function findActiveHref(pathname: string): string | undefined {
-  return NAV_ITEMS.map((item) => item.href)
+  return [...NAV_ITEMS, ...WIRED_NAV_ITEMS].map((item) => item.href)
     .filter((href) =>
       href === "/"
         ? pathname === "/"

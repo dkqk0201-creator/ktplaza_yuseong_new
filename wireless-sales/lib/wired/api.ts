@@ -1,0 +1,76 @@
+import { parseWiredHistory, parseWiredSale, type MemoStatus, type WiredHistoryEntry, type WiredSale, type WiredSaleInput } from "@/lib/wired/types";
+
+/* 화면 ↔ 우리 서버(/api/wired/*). 유선 Apps Script 주소·비밀값은 화면에 두지 않는다. */
+
+const NETWORK_FAIL = "서버와 통신하지 못했습니다. 새로고침해 저장되었는지 확인한 뒤 다시 시도해 주세요.";
+
+async function call(url: string, init: RequestInit = {}): Promise<Record<string, unknown> & { ok: boolean; message: string }> {
+  try {
+    const res = await fetch(url, { cache: "no-store", ...init });
+    const data = (await res.json()) as Record<string, unknown>;
+    if (typeof data?.ok !== "boolean") throw new Error("invalid");
+    return { ...data, ok: data.ok as boolean, message: typeof data.message === "string" ? data.message : "" };
+  } catch {
+    return { ok: false, message: NETWORK_FAIL };
+  }
+}
+
+const post = (url: string, body: unknown) => call(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+export async function fetchWiredSales(): Promise<{ ok: true; sales: WiredSale[]; invalidRows: number } | { ok: false; message: string }> {
+  const r = await call("/api/wired/sales");
+  if (!r.ok) return { ok: false, message: r.message };
+  const raw = Array.isArray(r.sales) ? r.sales : null;
+  const sales = raw?.map(parseWiredSale) ?? null;
+  if (!sales || sales.some((s) => !s)) return { ok: false, message: "유선 판매 응답 형식이 올바르지 않습니다." };
+  return { ok: true, sales: sales as WiredSale[], invalidRows: typeof r.invalidRows === "number" ? r.invalidRows : 0 };
+}
+
+export interface RegisterResult {
+  requestId: string;
+  ok: boolean;
+  message: string;
+  duplicate?: boolean;
+  sale?: WiredSale;
+}
+
+export async function registerWiredSales(items: { requestId: string; sale: WiredSaleInput }[]): Promise<{ ok: boolean; message: string; results: RegisterResult[] }> {
+  const r = await post("/api/wired/sales", { items });
+  const results = Array.isArray(r.results)
+    ? (r.results as Record<string, unknown>[]).map((x) => ({
+        requestId: String(x.requestId ?? ""),
+        ok: x.ok === true,
+        message: String(x.message ?? ""),
+        duplicate: x.duplicate === true,
+        sale: parseWiredSale(x.sale) ?? undefined,
+      }))
+    : [];
+  return { ok: r.ok, message: r.message, results };
+}
+
+export type ChangeRequest =
+  | { op: "open"; id: string; version: number; done: boolean }
+  | { op: "schedule"; id: string; version: number; date: string }
+  | { op: "memo"; id: string; version: number; status: MemoStatus }
+  | { op: "budget"; id: string; version: number; kos: number; otherName: string; other: number; spotNo: string; spot: number; benefit: number };
+
+export async function changeWired(req: ChangeRequest): Promise<{ ok: true; sale: WiredSale; message: string } | { ok: false; message: string; conflict?: boolean }> {
+  const r = await post("/api/wired/change", req);
+  if (!r.ok) return { ok: false, message: r.message, conflict: r.conflict === true };
+  const sale = parseWiredSale(r.sale);
+  if (!sale || sale.id !== req.id) return { ok: false, message: "저장 응답을 확인하지 못했습니다. 새로고침해 확인해 주세요." };
+  return { ok: true, sale, message: r.message };
+}
+
+export async function fetchWiredHistory(id: string): Promise<{ ok: true; history: WiredHistoryEntry[] } | { ok: false; message: string }> {
+  const r = await call(`/api/wired/history?id=${encodeURIComponent(id)}`);
+  if (!r.ok) return { ok: false, message: r.message };
+  const list = Array.isArray(r.history) ? r.history.map(parseWiredHistory) : null;
+  if (!list || list.some((h) => !h)) return { ok: false, message: "이력 응답 형식이 올바르지 않습니다." };
+  return { ok: true, history: list as WiredHistoryEntry[] };
+}
+
+export function newRequestId(): string {
+  const rand = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return `req-${rand.toLowerCase()}`;
+}

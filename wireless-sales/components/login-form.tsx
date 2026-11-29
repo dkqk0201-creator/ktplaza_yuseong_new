@@ -51,7 +51,8 @@ export function LoginForm() {
 
   return (
     <div className="mx-auto mt-10 w-full max-w-sm rounded-2xl border border-line bg-white p-6">
-      <h1 className="text-lg font-bold text-ink">관리자 로그인</h1>
+      <p className="text-sm font-bold text-brand">KT플라자 유성점 관리</p>
+      <h1 className="mt-1 text-lg font-bold text-ink">관리자 로그인</h1>
       <p className="mt-1 text-sm text-ink-muted">비밀번호와 OTP 앱의 6자리 코드를 입력해 주세요.</p>
       {REASON_MESSAGE[params.get("reason") ?? ""] && !error && (
         <p role="status" className="mt-3 rounded-lg bg-zinc-100 px-3 py-2 text-sm font-semibold text-ink">
