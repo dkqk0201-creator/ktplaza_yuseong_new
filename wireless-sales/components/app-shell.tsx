@@ -77,24 +77,24 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* 모바일: 상단 바 */}
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-2.5 border-b border-line bg-white/95 px-4 backdrop-blur md:hidden">
+        <header className="sticky top-0 z-20 flex h-14 items-center gap-1.5 border-b border-line bg-white/95 px-3 backdrop-blur md:hidden">
           <BrandMark />
-          {/* 좁은 화면은 짧은 이름 (무선·유선 전환 버튼 자리 확보) */}
+          {/* 좁은 화면은 짧은 이름 + 버튼 간격·글자 축소 (360px 휴대폰에서도 이름이 잘리지 않게) */}
           <span className="min-w-0 truncate text-sm font-bold text-ink">
             <span className="sm:hidden">유성점 관리</span>
             <span className="hidden sm:inline">{APP_NAME}</span>
           </span>
           {/* 무선 / 유선 전환 */}
           <span className="ml-auto flex shrink-0 rounded-lg border border-line p-0.5 text-xs font-bold" role="group" aria-label="무선·유선 전환">
-            <Link href="/" aria-current={!wired ? "true" : undefined} className={`rounded-md px-2 py-1 ${!wired ? "bg-brand text-white" : "text-ink-sub"}`}>
+            <Link href="/" aria-current={!wired ? "true" : undefined} className={`rounded-md px-1.5 py-1 ${!wired ? "bg-brand text-white" : "text-ink-sub"}`}>
               무선
             </Link>
-            <Link href="/wired/quick" aria-current={wired ? "true" : undefined} className={`rounded-md px-2 py-1 ${wired ? "bg-brand text-white" : "text-ink-sub"}`}>
+            <Link href="/wired/quick" aria-current={wired ? "true" : undefined} className={`rounded-md px-1.5 py-1 ${wired ? "bg-brand text-white" : "text-ink-sub"}`}>
               유선
             </Link>
           </span>
           <span className="shrink-0">
-            <LogoutButton />
+            <LogoutButton compact />
           </span>
         </header>
 
