@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import { applyFilter, isMixedSale, retypeLines, saleBudget, unitSaleType } from "@/lib/wired/calc";
 import type { WiredSale } from "@/lib/wired/types";
 import { EmptyBox } from "@/components/work-ui";
+import { useWiredSales } from "@/components/wired/use-wired-sales";
+import { DeletedSalesPanel, IncompleteOpsBanner } from "@/components/wired/wired-edit";
 import { MemoBadge, OpenBadge, PeriodFilter, SaleDetailDialog, SaleTypeCell, UnitList, WiredGate, lineText, md, signedWon, usePeriod, won } from "@/components/wired/wired-common";
 import { unitsIn } from "@/lib/wired/calc";
 
@@ -16,6 +18,8 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
   const p = usePeriod(today);
   const [q, setQ] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
+  const [showDeleted, setShowDeleted] = useState(false);
+  const { deleted, incomplete } = useWiredSales();
   const rows = useMemo(() => {
     const t = q.trim();
     const digits = t.replace(/\D/g, "");
@@ -33,6 +37,14 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
   return (
     <>
       <PeriodFilter p={p} sales={sales} />
+      <IncompleteOpsBanner ops={incomplete} sales={sales} />
+      <div className="mb-3">
+        <button type="button" aria-pressed={showDeleted} onClick={() => setShowDeleted(!showDeleted)} className={`rounded-full px-3 py-1 text-xs font-semibold ring-1 ${showDeleted ? "bg-rose-700 text-white ring-rose-700" : "bg-white text-rose-800 ring-rose-200"}`}>
+          {showDeleted ? "판매내역으로 돌아가기" : `삭제된 판매 보기 (${deleted.length})`}
+        </button>
+        {showDeleted && <span className="ml-2 text-xs text-ink-muted">삭제된 판매는 실적·예산·개통관리에 들어가지 않습니다 (기간 필터와 관계없이 전체).</span>}
+      </div>
+      {showDeleted ? <DeletedSalesPanel deleted={deleted} /> : (<>
       {needRetype.length > 0 && (
         <div role="note" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           <b>GTT 판매번호 변경 필요 {needRetype.length}건</b> — 4차 이전에 약정갱신 번호로 저장된 GTT 입니다 (GTT 는 순신규). 고객을 눌러 상세에서 변경할 수 있습니다:{" "}
@@ -94,6 +106,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
           </table>
         </div>
       )}
+      </>)}
       {detail && <SaleDetailDialog sale={detail} today={today} onClose={() => setOpenId(null)} />}
     </>
   );

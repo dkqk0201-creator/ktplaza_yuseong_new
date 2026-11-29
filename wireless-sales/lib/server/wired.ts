@@ -1,6 +1,19 @@
 import "server-only";
 import { AppsScriptError, shortText } from "@/lib/server/apps-script";
-import { parseWiredHistory, parseWiredSale, type WiredHistoryEntry, type WiredSale, type WiredSaleInput, type MemoStatus } from "@/lib/wired/types";
+import {
+  parseWiredDeleted,
+  parseWiredEditPlan,
+  parseWiredHistory,
+  parseWiredIncomplete,
+  parseWiredSale,
+  type MemoStatus,
+  type WiredDeletedSale,
+  type WiredEditPlan,
+  type WiredHistoryEntry,
+  type WiredIncompleteOp,
+  type WiredSale,
+  type WiredSaleInput,
+} from "@/lib/wired/types";
 
 /*
  * 유선관리 — 유선 전용 Apps Script(apps-script-wired/wired.gs)와 통신.
@@ -78,10 +91,42 @@ function saleOf(raw: unknown): WiredSale {
   return s;
 }
 
-export async function listWiredSales(): Promise<{ sales: WiredSale[]; invalidRows: number }> {
+export async function listWiredSales(): Promise<{ sales: WiredSale[]; invalidRows: number; deleted: WiredDeletedSale[]; incomplete: WiredIncompleteOp[] }> {
   const data = await postWired({ op: "list" }, "유선 판매 조회를 거부했습니다.");
   if (!Array.isArray(data.sales)) throw new AppsScriptError("bad_response", "유선 판매 조회 응답 형식이 올바르지 않습니다.");
-  return { sales: data.sales.map(saleOf), invalidRows: typeof data.invalidRows === "number" ? data.invalidRows : 0 };
+  // 5차 이전 Apps Script 응답에는 deleted·incomplete 가 없음 → 빈 목록
+  const deleted = Array.isArray(data.deleted) ? data.deleted.map(parseWiredDeleted) : [];
+  const incomplete = Array.isArray(data.incomplete) ? data.incomplete.map(parseWiredIncomplete) : [];
+  if (deleted.some((x) => !x) || incomplete.some((x) => !x)) throw new AppsScriptError("bad_response", "유선 판매 조회 응답 형식이 올바르지 않습니다.");
+  return { sales: data.sales.map(saleOf), invalidRows: typeof data.invalidRows === "number" ? data.invalidRows : 0, deleted: deleted as WiredDeletedSale[], incomplete: incomplete as WiredIncompleteOp[] };
+}
+
+/** 5차: 판매 수정·삭제·복구·작업 되돌리기 */
+export type WiredEditRequest =
+  | { op: "edit"; requestId: string; id: string; version: number; sale: WiredSaleInput | (Omit<WiredSaleInput, "saleType"> & { saleType: "" }); lines: { id: string | null; version: number }[]; sellerUnchanged: boolean; dryRun: boolean }
+  | { op: "delete"; requestId: string; id: string; version: number; reason: string; dryRun: boolean }
+  | { op: "restore"; requestId: string; id: string; version: number; dryRun: boolean }
+  | { op: "journalRevert"; opId: string };
+
+export interface WiredEditResult {
+  message: string;
+  duplicate: boolean;
+  sale: WiredSale | null;
+  plan: WiredEditPlan | null;
+  impact: Record<string, unknown> | null;
+}
+
+export async function wiredEditOp(req: WiredEditRequest): Promise<WiredEditResult> {
+  const data = await postWired({ ...req, by: "관리자" }, "유선 판매 수정·삭제를 거부했습니다.");
+  const sale = data.sale ? saleOf(data.sale) : null;
+  if (sale && "id" in req && sale.id !== req.id) throw new AppsScriptError("bad_response", "다른 판매의 응답이 왔습니다. 새로고침해 확인해 주세요.");
+  let plan: WiredEditPlan | null = null;
+  if (req.op === "edit" && !data.duplicate) {
+    plan = parseWiredEditPlan(data);
+    if (!plan) throw new AppsScriptError("bad_response", "수정 응답 형식이 올바르지 않습니다.");
+  }
+  const impact = data.impact && typeof data.impact === "object" ? (data.impact as Record<string, unknown>) : null;
+  return { message: shortText(data.message), duplicate: data.duplicate === true, sale, plan, impact };
 }
 
 export async function createWiredSale(requestId: string, sale: WiredSaleInput): Promise<{ sale: WiredSale; duplicate: boolean }> {

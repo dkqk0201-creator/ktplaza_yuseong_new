@@ -29,6 +29,10 @@
  *                        접수 행의 개통완료·일시·처리자 칸에 저장 (상품 행은 그대로 — 신규 개통 완료로 세지 않음), 이력: 유선예산수정이력
  *   op "retypePreview" → { items }  4차: 약정갱신 번호로 남은 GTT 와 예상 순신규 번호 (읽기 전용)
  *   op "lineRetype" { id, lines: [{id, version}], by } → { sale, changes }  4차: 그 접수의 약정갱신 GTT → 순신규 번호 (기존 행 수정)
+ *   op "edit"    { requestId, id, version, sale, lines: [{id|null, version}], sellerUnchanged?, dryRun? } → 5차: 판매 수정 (dryRun = 미리보기만)
+ *   op "delete"  { requestId, id, version, reason, dryRun? } → 5차: 소프트 삭제 (상태 "삭제", 지우지 않음)
+ *   op "restore" { requestId, id, version, dryRun? } → 5차: 삭제한 판매 복구 (번호 충돌 확인)
+ *   op "journalRevert" { opId } → 5차: 끝나지 않은(진행중) 작업을 변경 전 원값으로 되돌림
  *   op "spotAdd"    { batchId, spotNo, amount, targets: [판매ID…], by } → { sales, added, skipped }  충청 일괄등록 (같은 번호 중복 제외)
  *   op "spotCancel" { entryIds: [...] | batchId, by } → { sales, cancelled }  충청 등록 취소(되돌리기)
  *   op "schedule" { id, version, date, by } → { sale }
@@ -120,7 +124,7 @@ function kwHandle_(body) {
   if (op === "list") return kwList_(ss);
   if (op === "history") return kwHistory_(ss, body);
   if (op === "retypePreview") return kwRetypePreview_(ss);
-  if (["create", "open", "lineOpen", "renewConfirm", "schedule", "memo", "budget", "spotAdd", "spotCancel", "lineRetype"].indexOf(op) < 0) return { ok: false, message: "알 수 없는 유선 작업입니다." };
+  if (["create", "open", "lineOpen", "renewConfirm", "schedule", "memo", "budget", "spotAdd", "spotCancel", "lineRetype", "edit", "delete", "restore", "journalRevert"].indexOf(op) < 0) return { ok: false, message: "알 수 없는 유선 작업입니다." };
 
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) return { ok: false, message: "다른 저장이 진행 중입니다. 잠시 후 다시 시도해 주세요.", busy: true };
@@ -130,6 +134,10 @@ function kwHandle_(body) {
     if (op === "spotAdd") return kwSpotAdd_(ss, body);
     if (op === "spotCancel") return kwSpotCancel_(ss, body);
     if (op === "lineRetype") return kwLineRetype_(ss, body);
+    if (op === "edit") return kwEdit_(ss, body);
+    if (op === "delete") return kwDelete_(ss, body);
+    if (op === "restore") return kwRestore_(ss, body);
+    if (op === "journalRevert") return kwJournalRevert_(ss, body);
     return kwChange_(ss, body);
   } finally {
     lock.releaseLock();
@@ -352,11 +360,12 @@ function kwRowToSpot_(r) {
 }
 
 /** 판매ID → [상품 행], [충청] 묶음 (사용 중인 것만) + 못 읽은 행 수 */
-function kwAttachments_(ss) {
+function kwAttachments_(ss, lineStatus) {
+  var want = lineStatus || "사용";
   var out = { lines: {}, spots: {}, invalid: 0 };
   var lrows = kwReadSheet_(ss, KW_LINES, KW_LINE_HEADER);
   for (var i = 0; i < lrows.length; i++) {
-    if (kwText_(lrows[i][KW_L["상태"]]).trim() !== "사용") continue;
+    if (kwText_(lrows[i][KW_L["상태"]]).trim() !== want) continue;
     var l = kwRowToLine_(lrows[i]);
     if (!l) { out.invalid++; continue; }
     (out.lines[l.saleId] = out.lines[l.saleId] || []).push(l);
@@ -469,7 +478,15 @@ function kwList_(ss) {
     if (s) sales.push(kwAttach_(s, att));
     else invalid++;
   }
-  return { ok: true, message: "", sales: sales, invalidRows: invalid };
+  var deleted = [];
+  var incomplete = [];
+  try {
+    deleted = kwDeletedList_(ss);
+    incomplete = kwIncomplete_(ss);
+  } catch (err2) {
+    return { ok: false, message: String(err2.message || err2) };
+  }
+  return { ok: true, message: "", sales: sales, invalidRows: invalid, deleted: deleted, incomplete: incomplete };
 }
 
 /* ── 등록 ── */
@@ -736,6 +753,469 @@ function kwLineRetype_(ss, body) {
   return { ok: true, message: "GTT " + changes.length + "건을 순신규 번호로 바꿨습니다 (" + changes.map(function (x) { return x.from + " → " + x.to; }).join(", ") + ").", changes: changes, sale: saved };
 }
 
+/* ══ 5차: 판매 수정 · 판매 삭제(소프트) · 복구 · 작업기록 ══
+ *
+ * 원칙
+ *   - 접수 행·상품 행은 지우지 않는다. 삭제 = 상태 "삭제" (접수·그 접수의 사용 중 상품 행), 복구 = 다시 "사용".
+ *   - 수정으로 뺀 상품 행 = 상태 "취소" (번호는 그대로 남아 다시 발급되지 않음).
+ *   - 번호가 바뀌는 상품(접수월·판매구분 변경)은 같은 행(상품판매ID 유지)의 번호를 바꾸고 옛 번호는 "변경전번호" 행으로 보존.
+ *   - 상품 종류는 바꾸지 않는다 (제거 후 추가). 단순 요금제·고객명·금액 수정은 번호 그대로.
+ *   - 한 작업의 시트 쓰기는 상품 행 1번(setValues) + 접수 행 1번(setValues).
+ *     그 전에 "유선작업기록"에 변경 전 원값(접수 행·관련 상품 행)을 남기고(진행중), 끝나면 완료로 바꾼다.
+ *     중간에 실패하면 진행중으로 남아 목록 응답(incomplete)에 나타나고, journalRevert 로 변경 전 원값을 되돌려 쓴다.
+ *   - 같은 요청ID 의 완료된 작업은 다시 하지 않는다 (중복 클릭). 화면이 본 버전과 다르면 거부 (동시 수정).
+ */
+var KW_JOURNAL = "유선작업기록";
+var KW_JOURNAL_HEADER = ["작업ID", "요청ID", "일시", "판매ID", "작업", "상태", "변경 전", "변경 후", "처리자", "완료일시"];
+var KW_EDIT_LOG = "유선판매수정이력";
+var KW_J = {};
+(function () { for (var i = 0; i < KW_JOURNAL_HEADER.length; i++) KW_J[KW_JOURNAL_HEADER[i]] = i; })();
+
+function kwJournalSheet_(ss) {
+  var sh = kwSheet_(ss, KW_JOURNAL, KW_JOURNAL_HEADER, true);
+  var hp = kwHeaderProblem_(sh, KW_JOURNAL_HEADER);
+  if (hp) throw new Error(KW_JOURNAL + " 시트 제목이 다릅니다: " + hp);
+  return sh;
+}
+function kwJournalRows_(ss) {
+  return kwReadSheet_(ss, KW_JOURNAL, KW_JOURNAL_HEADER);
+}
+/** 끝나지 않은 작업 (진행중) */
+function kwIncomplete_(ss) {
+  var rows = kwJournalRows_(ss);
+  var out = [];
+  for (var i = 0; i < rows.length; i++) {
+    if (kwText_(rows[i][KW_J["상태"]]).trim() !== "진행중") continue;
+    out.push({ opId: kwText_(rows[i][KW_J["작업ID"]]).trim(), saleId: kwText_(rows[i][KW_J["판매ID"]]).trim(), action: kwText_(rows[i][KW_J["작업"]]).trim(), at: kwStamp_(rows[i][KW_J["일시"]]) });
+  }
+  return out;
+}
+function kwJournalDone_(ss, requestId) {
+  var rows = kwJournalRows_(ss);
+  for (var i = 0; i < rows.length; i++) {
+    if (kwText_(rows[i][KW_J["요청ID"]]).trim() === requestId && kwText_(rows[i][KW_J["상태"]]).trim() === "완료") return true;
+  }
+  return false;
+}
+function kwJournalStart_(ss, requestId, saleId, action, before, after, by) {
+  var sh = kwJournalSheet_(ss);
+  var opId = "wj-" + Utilities.getUuid().toLowerCase();
+  var r = sh.getLastRow() + 1;
+  var row = [opId, requestId, kwNow_(), saleId, action, "진행중", JSON.stringify(before), JSON.stringify(after), by, ""];
+  sh.getRange(r, 1, 1, KW_JOURNAL_HEADER.length).setNumberFormat("@");
+  sh.getRange(r, 1, 1, KW_JOURNAL_HEADER.length).setValues([row]);
+  return { opId: opId, row: r };
+}
+function kwJournalFinish_(ss, j, status) {
+  var sh = ss.getSheetByName(KW_JOURNAL);
+  sh.getRange(j.row, KW_J["상태"] + 1).setValue(status || "완료");
+  sh.getRange(j.row, KW_J["완료일시"] + 1).setValue(kwNow_());
+}
+
+/** 접수의 상품 행 (상태 지정) + 행 위치 */
+function kwSaleLineRows_(lrows, saleId, status) {
+  var out = [];
+  for (var i = 0; i < lrows.length; i++) {
+    if (kwText_(lrows[i][KW_L["판매ID"]]).trim() !== saleId || kwText_(lrows[i][KW_L["상태"]]).trim() !== status) continue;
+    var l = kwRowToLine_(lrows[i]);
+    if (l) out.push({ idx: i, line: l });
+  }
+  return out;
+}
+
+/** 상품 행 전체를 한 번에 다시 쓰기 (+ 새 행) — 쓰기 1번 */
+function kwWriteLines_(sheet, lrows, added) {
+  var all = lrows.concat(added || []);
+  if (all.length === 0) return;
+  var rg = sheet.getRange(2, 1, all.length, KW_LINE_HEADER.length);
+  rg.setNumberFormat("@");
+  rg.setValues(all.map(function (r) { return r.map(function (v) { return v instanceof Date ? kwStamp_(v) : v === null || v === undefined ? "" : v; }); }));
+}
+
+/** 접수 행 1개 다시 쓰기 — 쓰기 1번 */
+function kwWriteSaleRow_(sheet, r, row) {
+  for (var t = 0; t < KW_TEXT_COLS.length; t++) sheet.getRange(r, KW_C[KW_TEXT_COLS[t]] + 1).setNumberFormat("@");
+  sheet.getRange(r, 1, 1, KW_COLS).setValues([row]);
+}
+
+function kwLineLabel_(type, month, no) { return type + " No." + no + " (" + month + ")"; }
+
+/** 공통 준비: 요청 확인·잠금 안 상태 읽기 */
+function kwPrepare_(ss, body, wantStatus) {
+  if (typeof body.requestId !== "string" || !/^req-[0-9a-z-]{6,60}$/.test(body.requestId)) return { error: "요청 ID 가 올바르지 않습니다." };
+  if (typeof body.id !== "string" || !/^w-[0-9a-f-]{8,40}$/.test(body.id)) return { error: "판매 ID 가 올바르지 않습니다." };
+  if (typeof body.version !== "number" || !(body.version >= 1)) return { error: "버전 정보가 없습니다. 새로고침해 주세요." };
+  var w = kwSalesForWrite_(ss);
+  if (w.problem) return { error: w.problem };
+  var lineSheet = kwSheet_(ss, KW_LINES, KW_LINE_HEADER, true);
+  var lp = kwHeaderProblem_(lineSheet, KW_LINE_HEADER);
+  if (lp) return { error: "유선상품판매 시트 제목이 달라 바꾸지 않았습니다: " + lp };
+  kwJournalSheet_(ss);
+  var inc = kwIncomplete_(ss);
+  for (var i = 0; i < inc.length; i++) if (inc[i].saleId === body.id) return { error: "이 판매에 끝나지 않은 작업이 있습니다 (" + inc[i].action + " " + inc[i].at + "). 판매내역 위쪽 안내에서 먼저 정리해 주세요." };
+  if (!body.dryRun && kwJournalDone_(ss, body.requestId)) return { duplicate: true, sale: kwLoadSaleAny_(ss, body.id) };
+  var rows = kwReadAll_(w.sheet);
+  var idx = kwFindId_(rows, body.id);
+  if (idx < 0) return { error: "판매를 찾지 못했습니다. 새로고침해 주세요." };
+  var status = kwText_(rows[idx][KW_C["상태"]]).trim();
+  if (status !== wantStatus) return { error: wantStatus === "사용" ? "삭제되었거나 사용 중이 아닌 판매입니다. 새로고침해 주세요." : "삭제된 판매가 아닙니다. 새로고침해 주세요.", conflict: true };
+  var cur = kwRowToSale_(rows[idx]);
+  if (!cur) return { error: "장표 행을 읽지 못해 바꾸지 않았습니다 (유선판매원장 " + (idx + 2) + "행 확인)." };
+  kwAttach_(cur, kwAttachments_(ss, wantStatus === "사용" ? "사용" : "삭제"));
+  if (cur.version !== body.version) return { error: "다른 곳에서 먼저 바뀌었습니다. 새로고침해 최신 내용을 확인한 뒤 다시 해 주세요.", conflict: true, sale: cur };
+  return { sheet: w.sheet, lineSheet: lineSheet, rows: rows, idx: idx, cur: cur, lrows: kwLineRows_(lineSheet) };
+}
+
+/** 삭제된 판매도 읽기 (상품 행은 그 상태 것으로) */
+function kwLoadSaleAny_(ss, id) {
+  var sheet = ss.getSheetByName(KW_SALES);
+  if (!sheet) return null;
+  var rows = kwReadAll_(sheet);
+  var idx = kwFindId_(rows, id);
+  if (idx < 0) return null;
+  var s = kwRowToSale_(rows[idx]);
+  if (!s) return null;
+  var st = kwText_(rows[idx][KW_C["상태"]]).trim();
+  return kwAttach_(s, kwAttachments_(ss, st === "삭제" ? "삭제" : "사용"));
+}
+
+var KW_EDIT_FIELDS = [
+  ["customer", "고객명", "고객명"], ["line", "접속번호", "접속번호"], ["seller", "판매자", "판매자"], ["receivedAt", "접수일", "접수일"],
+  ["scheduledAt", "개통예정일", "개통 예정일"], ["saleType", "판매구분", "판매구분"], ["benefit", "고객혜택", "고객혜택"], ["benefitNo", "고객혜택번호", "고객혜택번호"],
+  ["kos", "확보금액(KOS제외)", "확보금액(KOS제외)"], ["other", "그외금액", "그외(스팟제외)"], ["otherName", "그외정책명", "그외 정책명"],
+  ["dongpan", "동판", "동판"], ["memo", "점장관리", "점장관리"]
+];
+
+/* ── 판매 수정 ── */
+function kwEdit_(ss, body) {
+  var by = kwStr_(body.by, 40) && body.by ? body.by : "관리자";
+  var s = body.sale;
+  if (!s || typeof s !== "object") return { ok: false, message: "수정 내용이 없습니다." };
+  var p = kwPrepare_(ss, body, "사용");
+  if (p.error) return { ok: false, message: p.error, conflict: p.conflict, sale: p.sale };
+  if (p.duplicate) return { ok: true, duplicate: true, message: "이미 처리된 수정입니다 (다시 저장하지 않음).", sale: p.sale };
+  var cur = p.cur;
+  var legacy = cur.lines.length === 0;
+  // 입력 확인 (충청은 이 화면에서 바꾸지 않음 → 현재 값 유지)
+  var input = {};
+  for (var k in s) input[k] = s[k];
+  input.spotNo = cur.spotNo;
+  input.spot = cur.spot;
+  input.plan = typeof s.plan === "string" ? s.plan : "";
+  if (legacy) {
+    if (s.saleType !== "" || JSON.stringify(s.products) !== JSON.stringify(cur.products)) return { ok: false, message: "이전 등록(1차, 판매번호 없음) 판매는 상품·판매구분을 바꿀 수 없습니다. 고객정보·금액만 수정해 주세요." };
+    input.saleType = "순신규"; // 검사용
+  }
+  var problem = kwCheckSale_(input);
+  if (problem) return { ok: false, message: problem };
+  if (input.scheduledAt < input.receivedAt) return { ok: false, message: "개통 예정일이 접수일보다 앞섭니다." };
+  if (legacy) input.saleType = "";
+  if (body.sellerUnchanged === true && input.seller.trim() !== cur.seller) return { ok: false, message: "판매자 확인값이 맞지 않습니다. 새로고침해 주세요." };
+  var refs = body.lines;
+  if (!legacy && (!(refs instanceof Array) || refs.length !== input.products.length)) return { ok: false, message: "상품 정보가 올바르지 않습니다. 새로고침해 주세요." };
+
+  // 상품 계획
+  var month = input.receivedAt.slice(0, 7);
+  var lrows = p.lrows.map(function (r) { return r.slice(); });
+  var curRows = kwSaleLineRows_(lrows, cur.id, "사용");
+  var byId = {};
+  for (var c = 0; c < curRows.length; c++) byId[curRows[c].line.id] = curRows[c];
+  var nextNo = {};
+  var next = function (m, t) { var key = m + "|" + t; if (nextNo[key] === undefined) nextNo[key] = kwMaxNo_(lrows, m, t); nextNo[key] += 1; return nextNo[key]; };
+  var plan = [];
+  var seen = {};
+  var now = kwNow_();
+  for (var i = 0; !legacy && i < input.products.length; i++) {
+    var prod = input.products[i];
+    var type = kwLineSaleType_(input.saleType, prod);
+    var ref = refs[i] || {};
+    var planText = String(input.plans[i]).trim();
+    if (ref.id) {
+      var hit = byId[ref.id];
+      if (!hit || seen[ref.id]) return { ok: false, message: "수정할 상품을 찾지 못했습니다. 새로고침해 주세요.", conflict: true };
+      seen[ref.id] = true;
+      var l = hit.line;
+      if (l.product !== prod) return { ok: false, message: "상품 종류는 바꿀 수 없습니다 (" + l.product + " → " + prod + "). 상품을 제거한 뒤 새로 추가해 주세요." };
+      if (ref.version !== l.version) return { ok: false, message: "다른 곳에서 상품이 먼저 바뀌었습니다 (개통 완료 등). 새로고침해 주세요.", conflict: true, sale: cur };
+      var same = l.month === month && l.saleType === type;
+      var no = same ? l.no : next(month, type);
+      plan.push({ action: same ? (l.plan !== planText ? "plan" : "keep") : "renumber", lineId: l.id, product: prod, plan: planText, beforePlan: l.plan, type: type, month: month, no: no, from: kwLineLabel_(l.saleType, l.month, l.no), to: kwLineLabel_(type, month, no), idx: hit.idx, line: l });
+    } else {
+      var nno = next(month, type);
+      plan.push({ action: "add", lineId: "", product: prod, plan: planText, type: type, month: month, no: nno, from: "", to: kwLineLabel_(type, month, nno) });
+    }
+  }
+  var removed = [];
+  for (var r = 0; r < curRows.length; r++) {
+    if (seen[curRows[r].line.id]) continue;
+    var rl = curRows[r].line;
+    if (rl.opened && kwIsOpenTarget_(rl.saleType, rl.product)) return { ok: false, message: rl.product + " " + kwLineLabel_(rl.saleType, rl.month, rl.no) + " 은(는) 개통 완료 상태라 제거할 수 없습니다. 개통관리에서 완료를 해제한 뒤 다시 해 주세요." };
+    removed.push({ lineId: rl.id, product: rl.product, label: kwLineLabel_(rl.saleType, rl.month, rl.no), idx: curRows[r].idx, line: rl });
+  }
+  if (!legacy && plan.length === 0) return { ok: false, message: "상품이 하나 이상 있어야 합니다." };
+
+  // 접수 칸 변경
+  var changes = [];
+  var after = {};
+  for (var f = 0; f < KW_EDIT_FIELDS.length; f++) {
+    var key2 = KW_EDIT_FIELDS[f][0];
+    var bv = cur[key2];
+    var av = typeof input[key2] === "string" ? (key2 === "memo" ? input[key2] : input[key2].trim()) : input[key2];
+    after[key2] = av;
+    if (String(bv) !== String(av)) changes.push({ field: key2, label: KW_EDIT_FIELDS[f][2], before: bv, after: av });
+  }
+  var productsText = legacy ? cur.products.join(",") : input.products.join(",");
+  var planRaw = legacy ? (input.plan.length ? input.plan : cur.plan) : input.plans.map(function (x) { return String(x).trim(); }).join(", ");
+  var lineChanges = plan.filter(function (x) { return x.action !== "keep"; }).length + removed.length;
+  if (changes.length === 0 && lineChanges === 0) return { ok: false, message: "바뀐 내용이 없습니다." };
+  var hadTargets = cur.lines.some(function (x) { return kwIsOpenTarget_(x.saleType, x.product); });
+  var willTargets = plan.some(function (x) { return kwIsOpenTarget_(x.type, x.product); });
+  var notes = [];
+  var clearRenew = !legacy && cur.renewConfirmed && willTargets;
+  if (clearRenew) notes.push("개통관리 대상(GTT·순신규 상품)이 생겨 약정갱신 직접 확정이 해제되고, 개통 완료 기준으로 바뀝니다.");
+  if (!legacy && hadTargets && !willTargets) notes.push("개통관리 대상이 없어져 약정갱신 직접 확정 대상(확정 대기)이 됩니다.");
+  var outPlan = plan.map(function (x) { return { action: x.action, lineId: x.lineId, product: x.product, plan: x.plan, beforePlan: x.beforePlan || "", from: x.from, to: x.to }; });
+  var outRemoved = removed.map(function (x) { return { lineId: x.lineId, product: x.product, label: x.label }; });
+  if (body.dryRun) return { ok: true, dryRun: true, message: "", changes: changes, lines: outPlan, removed: outRemoved, notes: notes };
+
+  // ── 쓰기 준비 (메모리) ──
+  var row = p.rows[p.idx].slice();
+  var setC = function (h, v) { row[KW_C[h]] = v; };
+  for (var f2 = 0; f2 < KW_EDIT_FIELDS.length; f2++) {
+    var fk = KW_EDIT_FIELDS[f2][0];
+    if (fk === "saleType" && legacy) continue;
+    setC(KW_EDIT_FIELDS[f2][1], after[fk]);
+  }
+  setC("상품", productsText);
+  setC("요금제", planRaw);
+  if (clearRenew) { setC("개통완료", "N"); setC("개통완료일시", ""); setC("개통처리자", ""); }
+  setC("수정일시", now);
+  setC("버전", cur.version + 1);
+  var added = [];
+  var beforeLines = [];
+  var addedIds = [];
+  for (var a = 0; a < plan.length; a++) {
+    var x = plan[a];
+    if (x.action === "add") {
+      var nr = [];
+      for (var cc = 0; cc < KW_LINE_HEADER.length; cc++) nr.push("");
+      var nid = "wl-" + Utilities.getUuid().toLowerCase();
+      nr[KW_L["상품판매ID"]] = nid; nr[KW_L["판매ID"]] = cur.id; nr[KW_L["요청ID"]] = body.requestId; nr[KW_L["판매구분"]] = x.type;
+      nr[KW_L["번호월"]] = x.month; nr[KW_L["번호"]] = String(x.no); nr[KW_L["상품"]] = x.product; nr[KW_L["요금제"]] = x.plan;
+      nr[KW_L["개통완료"]] = "N"; nr[KW_L["등록일시"]] = now; nr[KW_L["수정일시"]] = now; nr[KW_L["버전"]] = "1"; nr[KW_L["상태"]] = "사용";
+      added.push(nr);
+      addedIds.push(nid);
+      x.lineId = nid;
+      continue;
+    }
+    if (x.action === "keep") continue;
+    beforeLines.push({ id: x.lineId, values: p.lrows[x.idx].map(String) });
+    var lr = lrows[x.idx];
+    lr[KW_L["요금제"]] = x.plan;
+    if (x.action === "renumber") {
+      var keep = [];
+      for (var c3 = 0; c3 < KW_LINE_HEADER.length; c3++) keep.push("");
+      keep[KW_L["상품판매ID"]] = "wl-" + Utilities.getUuid().toLowerCase(); keep[KW_L["판매ID"]] = cur.id; keep[KW_L["요청ID"]] = "edit:" + x.lineId;
+      keep[KW_L["판매구분"]] = x.line.saleType; keep[KW_L["번호월"]] = x.line.month; keep[KW_L["번호"]] = String(x.line.no); keep[KW_L["상품"]] = x.product;
+      keep[KW_L["요금제"]] = x.line.plan; keep[KW_L["등록일시"]] = now; keep[KW_L["수정일시"]] = now; keep[KW_L["버전"]] = "1"; keep[KW_L["상태"]] = KW_RETIRED_STATUS;
+      added.push(keep);
+      addedIds.push(keep[KW_L["상품판매ID"]]);
+      lr[KW_L["판매구분"]] = x.type; lr[KW_L["번호월"]] = x.month; lr[KW_L["번호"]] = String(x.no);
+    }
+    lr[KW_L["수정일시"]] = now;
+    lr[KW_L["버전"]] = String(x.line.version + 1);
+  }
+  for (var d = 0; d < removed.length; d++) {
+    beforeLines.push({ id: removed[d].lineId, values: p.lrows[removed[d].idx].map(String) });
+    var rr = lrows[removed[d].idx];
+    rr[KW_L["상태"]] = "취소";
+    rr[KW_L["수정일시"]] = now;
+    rr[KW_L["버전"]] = String(removed[d].line.version + 1);
+  }
+  var summary = changes.map(function (c4) { return c4.label + " " + (c4.before === "" ? "-" : c4.before) + "→" + (c4.after === "" ? "-" : c4.after); })
+    .concat(plan.filter(function (x2) { return x2.action !== "keep"; }).map(function (x2) {
+      return x2.action === "add" ? x2.product + " 추가 " + x2.to : x2.action === "renumber" ? x2.product + " " + x2.from + "→" + x2.to + (x2.plan !== x2.beforePlan ? " 요금제 " + x2.beforePlan + "→" + x2.plan : "") : x2.product + " 요금제 " + (x2.beforePlan || "-") + "→" + (x2.plan || "-");
+    }))
+    .concat(removed.map(function (x3) { return x3.product + " 제거 " + x3.label + " (번호 보존)"; }));
+
+  // ── 쓰기 (작업기록 → 상품 행 1번 → 접수 행 1번 → 이력 → 완료) ──
+  var j = kwJournalStart_(ss, body.requestId, cur.id, "판매 수정", { sale: p.rows[p.idx].map(function (v) { return v instanceof Date ? kwStamp_(v) : v; }), saleRow: p.idx + 2, lines: beforeLines }, { added: addedIds, summary: summary }, by);
+  if (added.length > 0 || beforeLines.length > 0) kwWriteLines_(p.lineSheet, lrows, added);
+  kwWriteSaleRow_(p.sheet, p.idx + 2, row);
+  kwLog_(ss, KW_EDIT_LOG, cur.id, "판매 수정", summary.join(" / ").slice(0, 1000), "버전 " + (cur.version + 1), by);
+  kwJournalFinish_(ss, j, "완료");
+  var saved = kwLoadSale_(ss, cur.id);
+  if (!saved || saved.version !== cur.version + 1 || (!legacy && saved.lines.length !== plan.length)) return { ok: false, message: "저장 후 확인에 실패했습니다. 새로고침해 확인해 주세요." };
+  return { ok: true, message: "수정했습니다.", sale: saved, changes: changes, lines: outPlan.map(function (o, i2) { o.lineId = plan[i2].lineId; return o; }), removed: outRemoved, notes: notes };
+}
+
+/* ── 판매 삭제 (소프트) ── */
+function kwDelete_(ss, body) {
+  var by = kwStr_(body.by, 40) && body.by ? body.by : "관리자";
+  var reason = typeof body.reason === "string" ? body.reason.trim() : "";
+  if (!reason || reason.length > 200) return { ok: false, message: "삭제 사유를 1~200자로 적어 주세요." };
+  var p = kwPrepare_(ss, body, "사용");
+  if (p.error) return { ok: false, message: p.error, conflict: p.conflict, sale: p.sale };
+  if (p.duplicate) return { ok: true, duplicate: true, message: "이미 처리된 삭제입니다.", sale: p.sale };
+  var cur = p.cur;
+  var openedLines = cur.lines.filter(function (l) { return l.opened && kwIsOpenTarget_(l.saleType, l.product); });
+  if (openedLines.length > 0) return { ok: false, message: "개통 완료된 상품(" + openedLines.map(function (l) { return l.product + " " + kwLineLabel_(l.saleType, l.month, l.no); }).join(", ") + ")이 있어 삭제할 수 없습니다. 개통관리에서 완료를 해제한 뒤 삭제해 주세요." };
+  if (cur.lines.length === 0 && cur.opened) return { ok: false, message: "개통 완료된 판매라 삭제할 수 없습니다. 개통관리에서 완료를 해제한 뒤 삭제해 주세요." };
+  if (cur.renewConfirmed) return { ok: false, message: "약정갱신 확정(확정예산)된 판매라 삭제할 수 없습니다. 유선 예산관리에서 [확정 해제] 후 삭제해 주세요." };
+  var spotSum = 0;
+  for (var e = 0; e < cur.spotEntries.length; e++) spotSum += cur.spotEntries[e].amount;
+  var impact = {
+    lines: cur.lines.map(function (l) { return l.product + " " + kwLineLabel_(l.saleType, l.month, l.no); }),
+    spotEntries: cur.spotEntries.length, spotAmount: spotSum, otherName: cur.otherName, other: cur.other,
+    remaining: cur.kos + cur.other + cur.spot + spotSum - cur.benefit
+  };
+  if (body.dryRun) return { ok: true, dryRun: true, message: "", impact: impact };
+  var lrows = p.lrows.map(function (r) { return r.slice(); });
+  var now = kwNow_();
+  var curRows = kwSaleLineRows_(lrows, cur.id, "사용");
+  var beforeLines = [];
+  for (var i = 0; i < curRows.length; i++) {
+    beforeLines.push({ id: curRows[i].line.id, values: p.lrows[curRows[i].idx].map(String) });
+    var lr = lrows[curRows[i].idx];
+    lr[KW_L["상태"]] = "삭제";
+    lr[KW_L["수정일시"]] = now;
+    lr[KW_L["버전"]] = String(curRows[i].line.version + 1);
+  }
+  var row = p.rows[p.idx].slice();
+  row[KW_C["상태"]] = "삭제";
+  row[KW_C["수정일시"]] = now;
+  row[KW_C["버전"]] = cur.version + 1;
+  var j = kwJournalStart_(ss, body.requestId, cur.id, "판매 삭제", { sale: p.rows[p.idx].map(function (v) { return v instanceof Date ? kwStamp_(v) : v; }), saleRow: p.idx + 2, lines: beforeLines }, { reason: reason, added: [], impact: impact }, by);
+  if (beforeLines.length > 0) kwWriteLines_(p.lineSheet, lrows, []);
+  kwWriteSaleRow_(p.sheet, p.idx + 2, row);
+  kwLog_(ss, KW_EDIT_LOG, cur.id, "판매 삭제", "사용 · 잔여 " + impact.remaining + " · " + impact.lines.join(", "), "삭제 · 사유: " + reason, by);
+  kwJournalFinish_(ss, j, "완료");
+  return { ok: true, message: "삭제했습니다 (삭제된 판매 보기에서 복구할 수 있습니다).", deleted: kwDeletedInfo_(ss, cur.id) };
+}
+
+/* ── 판매 복구 ── */
+function kwRestore_(ss, body) {
+  var by = kwStr_(body.by, 40) && body.by ? body.by : "관리자";
+  var p = kwPrepare_(ss, body, "삭제");
+  if (p.error) return { ok: false, message: p.error, conflict: p.conflict, sale: p.sale };
+  if (p.duplicate) return { ok: true, duplicate: true, message: "이미 복구된 판매입니다.", sale: p.sale };
+  var cur = p.cur;
+  var delRows = kwSaleLineRows_(p.lrows, cur.id, "삭제");
+  // 번호 충돌: 같은 달·구분·번호를 쓰는 다른 사용 중 상품
+  var conflicts = [];
+  for (var i = 0; i < delRows.length; i++) {
+    var l = delRows[i].line;
+    for (var k = 0; k < p.lrows.length; k++) {
+      if (k === delRows[i].idx || kwText_(p.lrows[k][KW_L["상태"]]).trim() !== "사용") continue;
+      if (kwText_(p.lrows[k][KW_L["번호월"]]).trim() === l.month && kwText_(p.lrows[k][KW_L["판매구분"]]).trim() === l.saleType && Number(kwText_(p.lrows[k][KW_L["번호"]]).trim()) === l.no) conflicts.push(l.product + " " + kwLineLabel_(l.saleType, l.month, l.no));
+    }
+  }
+  if (conflicts.length > 0) return { ok: false, message: "판매번호가 다른 판매와 겹쳐 복구하지 않았습니다: " + conflicts.join(", ") + ". 장표를 확인해 주세요.", conflict: true };
+  var spotSum = 0;
+  for (var e = 0; e < cur.spotEntries.length; e++) spotSum += cur.spotEntries[e].amount;
+  var impact = { lines: delRows.map(function (x) { return x.line.product + " " + kwLineLabel_(x.line.saleType, x.line.month, x.line.no); }), spotEntries: cur.spotEntries.length, spotAmount: spotSum, remaining: cur.kos + cur.other + cur.spot + spotSum - cur.benefit, opened: false };
+  if (body.dryRun) return { ok: true, dryRun: true, message: "", impact: impact };
+  var lrows = p.lrows.map(function (r) { return r.slice(); });
+  var now = kwNow_();
+  var beforeLines = [];
+  for (var d = 0; d < delRows.length; d++) {
+    beforeLines.push({ id: delRows[d].line.id, values: p.lrows[delRows[d].idx].map(String) });
+    var lr = lrows[delRows[d].idx];
+    lr[KW_L["상태"]] = "사용";
+    lr[KW_L["수정일시"]] = now;
+    lr[KW_L["버전"]] = String(delRows[d].line.version + 1);
+  }
+  var row = p.rows[p.idx].slice();
+  row[KW_C["상태"]] = "사용";
+  row[KW_C["수정일시"]] = now;
+  row[KW_C["버전"]] = cur.version + 1;
+  var j = kwJournalStart_(ss, body.requestId, cur.id, "판매 복구", { sale: p.rows[p.idx].map(function (v) { return v instanceof Date ? kwStamp_(v) : v; }), saleRow: p.idx + 2, lines: beforeLines }, { added: [], impact: impact }, by);
+  if (beforeLines.length > 0) kwWriteLines_(p.lineSheet, lrows, []);
+  kwWriteSaleRow_(p.sheet, p.idx + 2, row);
+  kwLog_(ss, KW_EDIT_LOG, cur.id, "판매 복구", "삭제", "사용 · " + impact.lines.join(", "), by);
+  kwJournalFinish_(ss, j, "완료");
+  var saved = kwLoadSale_(ss, cur.id);
+  if (!saved || saved.version !== cur.version + 1) return { ok: false, message: "복구 후 확인에 실패했습니다. 새로고침해 확인해 주세요." };
+  return { ok: true, message: "복구했습니다.", sale: saved };
+}
+
+/* ── 끝나지 않은 작업 되돌리기 (작업기록의 변경 전 원값으로) ── */
+function kwJournalRevert_(ss, body) {
+  var by = kwStr_(body.by, 40) && body.by ? body.by : "관리자";
+  if (typeof body.opId !== "string" || !/^wj-[0-9a-f-]{8,40}$/.test(body.opId)) return { ok: false, message: "작업 ID 가 올바르지 않습니다." };
+  var jsh = kwJournalSheet_(ss);
+  var jrows = kwJournalRows_(ss);
+  var ji = -1;
+  for (var i = 0; i < jrows.length; i++) if (kwText_(jrows[i][KW_J["작업ID"]]).trim() === body.opId) ji = i;
+  if (ji < 0) return { ok: false, message: "작업을 찾지 못했습니다." };
+  if (kwText_(jrows[ji][KW_J["상태"]]).trim() !== "진행중") return { ok: false, message: "이미 끝났거나 되돌린 작업입니다. 새로고침해 주세요." };
+  var before, after;
+  try { before = JSON.parse(kwText_(jrows[ji][KW_J["변경 전"]])); after = JSON.parse(kwText_(jrows[ji][KW_J["변경 후"]])); } catch (err) { return { ok: false, message: "작업기록을 읽지 못했습니다. 장표를 직접 확인해 주세요." }; }
+  var saleId = kwText_(jrows[ji][KW_J["판매ID"]]).trim();
+  var w = kwSalesForWrite_(ss);
+  if (w.problem) return { ok: false, message: w.problem };
+  var lineSheet = ss.getSheetByName(KW_LINES);
+  var lrows = lineSheet ? kwLineRows_(lineSheet) : [];
+  var changed = false;
+  for (var b = 0; b < (before.lines || []).length; b++) {
+    for (var k = 0; k < lrows.length; k++) if (kwText_(lrows[k][KW_L["상품판매ID"]]).trim() === before.lines[b].id) { lrows[k] = before.lines[b].values.slice(); changed = true; }
+  }
+  var addedIds = after.added || [];
+  for (var a = 0; a < addedIds.length; a++) {
+    for (var k2 = 0; k2 < lrows.length; k2++) if (kwText_(lrows[k2][KW_L["상품판매ID"]]).trim() === addedIds[a]) { lrows[k2][KW_L["상태"]] = "취소"; changed = true; }
+  }
+  if (changed) kwWriteLines_(lineSheet, lrows, []);
+  var rows = kwReadAll_(w.sheet);
+  var idx = kwFindId_(rows, saleId);
+  if (idx >= 0 && before.sale) {
+    var row = before.sale.slice();
+    while (row.length < KW_COLS) row.push("");
+    kwWriteSaleRow_(w.sheet, idx + 2, row);
+  }
+  kwLog_(ss, KW_EDIT_LOG, saleId, "작업 되돌리기", kwText_(jrows[ji][KW_J["작업"]]) + " (진행중)", "변경 전으로 되돌림", by);
+  kwJournalFinish_(ss, { row: ji + 2 }, "되돌림");
+  return { ok: true, message: "끝나지 않은 작업을 변경 전 상태로 되돌렸습니다." };
+}
+
+/** 삭제된 판매 1건의 삭제 정보 (마지막 완료된 삭제 작업) */
+function kwDeletedInfo_(ss, saleId) {
+  var s = kwLoadSaleAny_(ss, saleId);
+  if (!s) return null;
+  var rows = kwJournalRows_(ss);
+  var info = { at: "", by: "", reason: "" };
+  for (var i = 0; i < rows.length; i++) {
+    if (kwText_(rows[i][KW_J["판매ID"]]).trim() !== saleId || kwText_(rows[i][KW_J["작업"]]).trim() !== "판매 삭제" || kwText_(rows[i][KW_J["상태"]]).trim() !== "완료") continue;
+    var a = {};
+    try { a = JSON.parse(kwText_(rows[i][KW_J["변경 후"]])); } catch (err) { a = {}; }
+    info = { at: kwStamp_(rows[i][KW_J["일시"]]), by: kwText_(rows[i][KW_J["처리자"]]), reason: String(a.reason || "") };
+  }
+  return { sale: s, deletedAt: info.at, deletedBy: info.by, reason: info.reason };
+}
+
+function kwDeletedList_(ss) {
+  var sheet = ss.getSheetByName(KW_SALES);
+  if (!sheet) return [];
+  var rows = kwReadAll_(sheet);
+  var att = kwAttachments_(ss, "삭제");
+  var jrows = kwJournalRows_(ss);
+  var out = [];
+  for (var i = 0; i < rows.length; i++) {
+    if (kwText_(rows[i][KW_C["상태"]]).trim() !== "삭제") continue;
+    var s = kwRowToSale_(rows[i]);
+    if (!s) continue;
+    kwAttach_(s, att);
+    var info = { at: "", by: "", reason: "" };
+    for (var k = 0; k < jrows.length; k++) {
+      if (kwText_(jrows[k][KW_J["판매ID"]]).trim() !== s.id || kwText_(jrows[k][KW_J["작업"]]).trim() !== "판매 삭제" || kwText_(jrows[k][KW_J["상태"]]).trim() !== "완료") continue;
+      var a = {};
+      try { a = JSON.parse(kwText_(jrows[k][KW_J["변경 후"]])); } catch (err) { a = {}; }
+      info = { at: kwStamp_(jrows[k][KW_J["일시"]]), by: kwText_(jrows[k][KW_J["처리자"]]), reason: String(a.reason || "") };
+    }
+    out.push({ sale: s, deletedAt: info.at, deletedBy: info.by, reason: info.reason });
+  }
+  return out;
+}
+
 /* ── 충청정책 (점장 등록) ── */
 function kwSpotAdd_(ss, body) {
   var by = kwStr_(body.by, 40) && body.by ? body.by : "관리자";
@@ -941,7 +1421,7 @@ function kwChange_(ss, body) {
 function kwHistory_(ss, body) {
   if (typeof body.id !== "string" || !/^w-[0-9a-f-]{8,40}$/.test(body.id)) return { ok: false, message: "판매 ID 가 올바르지 않습니다." };
   var out = [];
-  var kinds = [[KW_OPEN_LOG, "개통"], [KW_MEMO_LOG, "점장관리"], [KW_BUDGET_LOG, "예산"]];
+  var kinds = [[KW_OPEN_LOG, "개통"], [KW_MEMO_LOG, "점장관리"], [KW_BUDGET_LOG, "예산"], [KW_EDIT_LOG, "판매"]];
   for (var k = 0; k < kinds.length; k++) {
     var sheet = ss.getSheetByName(kinds[k][0]);
     if (!sheet || sheet.getLastRow() < 2) continue;

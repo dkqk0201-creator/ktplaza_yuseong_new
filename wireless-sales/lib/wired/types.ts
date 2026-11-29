@@ -167,7 +167,7 @@ export interface WiredSaleInput {
 export interface WiredHistoryEntry {
   at: string;
   id: string;
-  kind: "개통" | "개통예정일" | "점장관리" | "예산" | "충청" | "예산확정" | "판매번호";
+  kind: "개통" | "개통예정일" | "점장관리" | "예산" | "충청" | "예산확정" | "판매번호" | "판매";
   action: string;
   before: string;
   after: string;
@@ -280,11 +280,74 @@ export function parseWiredSale(raw: unknown): WiredSale | null {
   };
 }
 
+/** 5차: 삭제된 판매 (소프트 삭제 — 장표에서 지우지 않음) */
+export interface WiredDeletedSale {
+  sale: WiredSale;
+  deletedAt: string;
+  deletedBy: string;
+  reason: string;
+}
+
+/** 5차: 끝나지 않은 작업 (시트 쓰기 중 실패 — 되돌리기 필요) */
+export interface WiredIncompleteOp {
+  opId: string;
+  saleId: string;
+  action: string;
+  at: string;
+}
+
+export function parseWiredDeleted(raw: unknown): WiredDeletedSale | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const sale = parseWiredSale(o.sale);
+  if (!sale || !isStr(o.deletedAt, 40) || !isStr(o.deletedBy, 40) || !isStr(o.reason, 200)) return null;
+  return { sale, deletedAt: o.deletedAt, deletedBy: o.deletedBy, reason: o.reason };
+}
+
+export function parseWiredIncomplete(raw: unknown): WiredIncompleteOp | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  if (!isStr(o.opId, 60) || !/^wj-[0-9a-f-]{8,40}$/.test(o.opId) || !isStr(o.saleId, 60) || !isStr(o.action, 40) || !isStr(o.at, 40)) return null;
+  return { opId: o.opId, saleId: o.saleId, action: o.action, at: o.at };
+}
+
+/** 5차 수정 미리보기·결과 */
+export interface WiredEditPlanLine {
+  action: "keep" | "plan" | "renumber" | "add";
+  lineId: string;
+  product: WiredProduct;
+  plan: string;
+  beforePlan: string;
+  from: string;
+  to: string;
+}
+export interface WiredEditPlan {
+  changes: { field: string; label: string; before: string | number; after: string | number }[];
+  lines: WiredEditPlanLine[];
+  removed: { lineId: string; product: WiredProduct; label: string }[];
+  notes: string[];
+}
+
+export function parseWiredEditPlan(o: Record<string, unknown>): WiredEditPlan | null {
+  const ok = (v: unknown) => typeof v === "string" || typeof v === "number";
+  if (!Array.isArray(o.changes) || !Array.isArray(o.lines) || !Array.isArray(o.removed) || !Array.isArray(o.notes)) return null;
+  const changes = (o.changes as Record<string, unknown>[]).map((c) => (c && isStr(c.field, 30) && isStr(c.label, 30) && ok(c.before) && ok(c.after) ? { field: c.field, label: c.label, before: c.before as string | number, after: c.after as string | number } : null));
+  const lines = (o.lines as Record<string, unknown>[]).map((l) =>
+    l && ["keep", "plan", "renumber", "add"].includes(l.action as string) && isStr(l.lineId, 60) && isWiredProduct(l.product) && isStr(l.plan, 100) && isStr(l.beforePlan, 100) && isStr(l.from, 60) && isStr(l.to, 60)
+      ? { action: l.action as WiredEditPlanLine["action"], lineId: l.lineId, product: l.product, plan: l.plan, beforePlan: l.beforePlan, from: l.from, to: l.to }
+      : null,
+  );
+  const removed = (o.removed as Record<string, unknown>[]).map((r) => (r && isStr(r.lineId, 60) && isWiredProduct(r.product) && isStr(r.label, 60) ? { lineId: r.lineId, product: r.product, label: r.label } : null));
+  const notes = (o.notes as unknown[]).filter((n): n is string => isStr(n, 300));
+  if (changes.some((x) => !x) || lines.some((x) => !x) || removed.some((x) => !x)) return null;
+  return { changes: changes as WiredEditPlan["changes"], lines: lines as WiredEditPlanLine[], removed: removed as WiredEditPlan["removed"], notes };
+}
+
 export function parseWiredHistory(raw: unknown): WiredHistoryEntry | null {
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
   if (!isStr(o.at, 40) || !isStr(o.id, 60) || !isStr(o.action, 40) || !isStr(o.before, 1000) || !isStr(o.after, 1000) || !isStr(o.by, 40)) return null;
-  if (o.kind !== "개통" && o.kind !== "개통예정일" && o.kind !== "점장관리" && o.kind !== "예산" && o.kind !== "충청" && o.kind !== "예산확정" && o.kind !== "판매번호") return null;
+  if (o.kind !== "개통" && o.kind !== "개통예정일" && o.kind !== "점장관리" && o.kind !== "예산" && o.kind !== "충청" && o.kind !== "예산확정" && o.kind !== "판매번호" && o.kind !== "판매") return null;
   return { at: o.at, id: o.id, kind: o.kind, action: o.action, before: o.before, after: o.after, by: o.by };
 }
 

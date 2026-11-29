@@ -24,6 +24,7 @@ import {
 import { splitPlans, parseWiredAmount } from "@/lib/wired/report";
 import { SALE_TYPES, WIRED_PRODUCTS, joinPolicyNames, splitPolicyNames, type MemoStatus, type SaleType, type WiredHistoryEntry, type WiredProduct, type WiredSale } from "@/lib/wired/types";
 import { putWiredSale, useWiredSales } from "@/components/wired/use-wired-sales";
+import { SaleDeletePanel, SaleEditPanel } from "@/components/wired/wired-edit";
 
 /* 유선 화면 공통 부품 */
 
@@ -314,6 +315,9 @@ export function SaleDetailDialog({ sale, today, onClose }: { sale: WiredSale; to
   const [history, setHistory] = useState<WiredHistoryEntry[] | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [seq, setSeq] = useState(0);
+  // 5차: 판매 수정·삭제 (예산만 고치는 기존 [예산·그외 정책 수정]과 동시에 열리지 않게)
+  const [mode, setMode] = useState<"view" | "edit" | "delete">("view");
+  const [doneMsg, setDoneMsg] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
     void fetchWiredHistory(sale.id).then((r) => {
@@ -446,10 +450,18 @@ export function SaleDetailDialog({ sale, today, onClose }: { sale: WiredSale; to
           </p>
         </section>
 
-        <BudgetEditor sale={sale} onSaved={() => setSeq((n) => n + 1)} />
+        {doneMsg && <p role="status" className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">✓ {doneMsg}</p>}
+        {mode === "view" && (
+          <>
+            <BudgetEditor sale={sale} onSaved={() => setSeq((n) => n + 1)} />
+            <p className="mt-1 text-[11px] text-ink-muted">[예산·그외 정책 수정]은 금액만 빠르게 고칩니다. 고객정보·상품·판매구분·접수일까지 바꾸려면 아래 [판매 수정]을 쓰세요.</p>
+          </>
+        )}
+        {mode === "edit" && <SaleEditPanel key={sale.version} sale={sale} onCancel={() => setMode("view")} onDone={(m) => { setMode("view"); setDoneMsg(m); setSeq((n) => n + 1); }} />}
+        {mode === "delete" && <SaleDeletePanel sale={sale} onCancel={() => setMode("view")} onDone={(m) => { setDoneMsg(m); onClose(); }} />}
 
         <section aria-label="변경 이력" className="mt-4">
-          <p className="text-sm font-bold text-ink">변경 이력 (개통·예정일·점장관리·예산·충청·약정갱신 확정)</p>
+          <p className="text-sm font-bold text-ink">변경 이력 (개통·예정일·점장관리·예산·충청·약정갱신 확정·판매 수정)</p>
           {historyError && <p className="mt-1 text-xs text-rose-600">이력을 불러오지 못했습니다: {historyError}</p>}
           {history && history.length === 0 && <p className="mt-1 text-xs text-ink-muted">아직 변경 이력이 없습니다.</p>}
           {history && history.length > 0 && (
@@ -465,6 +477,12 @@ export function SaleDetailDialog({ sale, today, onClose }: { sale: WiredSale; to
             </ul>
           )}
         </section>
+        {mode === "view" && (
+          <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-3">
+            <button type="button" onClick={() => { setMode("edit"); setDoneMsg(null); }} className="rounded-lg border border-brand/50 bg-white px-4 py-2 text-sm font-semibold text-brand">판매 수정</button>
+            <button type="button" onClick={() => { setMode("delete"); setDoneMsg(null); }} className="rounded-lg border border-rose-300 bg-white px-4 py-2 text-sm font-semibold text-rose-700">판매 삭제</button>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -6,7 +6,7 @@ import { parseWiredInput, wiredInputError, WIRED_REQUEST_ID_RE } from "@/lib/wir
 
 /*
  * 유선 판매 (관리자 로그인 필요, 유선 전용 저장소만 사용 — 무선장표·무선 예산과 무관)
- *   GET                                         → 유선판매원장의 사용 중인 판매 전체
+ *   GET                                         → 유선판매원장의 사용 중인 판매 전체 (+ 5차: 삭제된 판매·끝나지 않은 작업)
  *   POST { items: [{ requestId, sale }] }       → 유선 간편등록 (같은 requestId 재전송은 새로 쓰지 않음)
  */
 
@@ -14,8 +14,8 @@ export async function GET(request: Request) {
   const denied = await requireAuth(request);
   if (denied) return denied;
   try {
-    const { sales, invalidRows } = await listWiredSales();
-    return reply({ ok: true, message: "", sales, invalidRows });
+    const { sales, invalidRows, deleted, incomplete } = await listWiredSales();
+    return reply({ ok: true, message: "", sales, invalidRows, deleted, incomplete });
   } catch (error) {
     return wiredFailure(error, "조회");
   }
