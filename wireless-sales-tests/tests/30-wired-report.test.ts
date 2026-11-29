@@ -192,3 +192,10 @@ test("10) 기간(접수일)·판매자 필터, 월 범위, 중복 의심 찾기"
   assert.equal(findLikelyDuplicate([d], "0420001234", "2026-11-05", ["인터넷", "TV"])?.id, d.id);
   assert.equal(findLikelyDuplicate([d], "0420001234", "2026-11-06", ["인터넷", "TV"]), undefined);
 });
+
+test("11) 여러 상품인데 요금제에 상품 이름이 있으면 경고 없음, 이름 없이 하나만 있으면 경고", () => {
+  const one = parseWiredReports(report({ 상품명: "TV 추가TV", 요금제: "TV: 베이직" }), TODAY, STAFF_NAMES)[0];
+  assert.ok(!one.warnings.some((w) => w.includes("요금제가 하나만")));
+  const bare = parseWiredReports(report({ 상품명: "인터넷+TV", 요금제: "기가 결합" }), TODAY, STAFF_NAMES)[0];
+  assert.ok(bare.warnings.some((w) => w.includes("요금제가 하나만")));
+});

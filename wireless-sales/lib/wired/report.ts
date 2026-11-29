@@ -291,7 +291,7 @@ function parseOne(lines: string[], index: number, today: string, staff: readonly
     const e = wiredInputError(fields);
     if (e) errors.push(e);
   }
-  if (products.length > 1 && fields.plan && !/[/,\n]/.test(fields.plan)) warnings.push("상품이 여러 개인데 요금제가 하나만 적혀 있습니다 (\"인터넷: … / TV: …\" 로 나눠 적을 수 있어요).");
+  if (products.length > 1 && fields.plan && splitPlans(fields.plan, products).every((x) => !x.product) && !/[/,\n]/.test(fields.plan)) warnings.push("상품이 여러 개인데 요금제가 하나만 적혀 있습니다 (\"인터넷: … / TV: …\" 로 나눠 적을 수 있어요).");
   return { index, fields, errors, warnings, sellerUnknown: !!get("seller") && seller.unknown };
 }
 

@@ -79,7 +79,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         {/* 모바일: 상단 바 */}
         <header className="sticky top-0 z-20 flex h-14 items-center gap-2.5 border-b border-line bg-white/95 px-4 backdrop-blur md:hidden">
           <BrandMark />
-          <span className="min-w-0 truncate text-sm font-bold text-ink">{APP_NAME}</span>
+          {/* 좁은 화면은 짧은 이름 (무선·유선 전환 버튼 자리 확보) */}
+          <span className="min-w-0 truncate text-sm font-bold text-ink">
+            <span className="sm:hidden">유성점 관리</span>
+            <span className="hidden sm:inline">{APP_NAME}</span>
+          </span>
           {/* 무선 / 유선 전환 */}
           <span className="ml-auto flex shrink-0 rounded-lg border border-line p-0.5 text-xs font-bold" role="group" aria-label="무선·유선 전환">
             <Link href="/" aria-current={!wired ? "true" : undefined} className={`rounded-md px-2 py-1 ${!wired ? "bg-brand text-white" : "text-ink-sub"}`}>

@@ -33,7 +33,15 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
 
   function analyze() {
     const reports = parseWiredReports(text, today, staffNames);
-    setCards(reports.map((r) => ({ report: r, requestId: newRequestId(), include: r.errors.length === 0, seller: r.sellerUnknown ? "" : r.fields.seller })));
+    // 이미 같은 접속번호·접수일·상품 판매가 있으면 처음에는 선택하지 않는다 (확인 후 직접 선택)
+    setCards(
+      reports.map((r) => ({
+        report: r,
+        requestId: newRequestId(),
+        include: r.errors.length === 0 && !findLikelyDuplicate(sales ?? [], r.fields.line, r.fields.receivedAt, r.fields.products),
+        seller: r.sellerUnknown ? "" : r.fields.seller,
+      })),
+    );
     setNotice(null);
   }
 
@@ -222,7 +230,7 @@ function PreviewCard({
       )}
       {(card.report.warnings.length > 0 || dup) && (
         <ul className="mt-2 list-disc space-y-0.5 rounded-lg bg-amber-50 py-2 pr-3 pl-6 text-xs text-amber-900">
-          {dup && <li className="font-semibold">같은 접속번호·접수일·상품의 유선 판매가 이미 있습니다 ({dup.customer}, {dup.seller}). 중복 등록인지 확인해 주세요.</li>}
+          {dup && <li className="font-semibold">같은 접속번호·접수일·상품의 유선 판매가 이미 있습니다 ({dup.customer}, {dup.seller}). 중복 등록이 아니면 직접 선택해 주세요 (처음에는 선택 해제).</li>}
           {card.report.warnings.map((w, i) => (
             <li key={i}>{w}</li>
           ))}
