@@ -1,9 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { copyText } from "@/components/copy-text";
 import { newRequestId, registerWiredSales } from "@/lib/wired/api";
-import { findLikelyDuplicate } from "@/lib/wired/calc";
+import { monthLabel, findLikelyDuplicate } from "@/lib/wired/calc";
 import { WIRED_REPORT_TEMPLATE, parseWiredReports, type WiredReport } from "@/lib/wired/report";
 import { SALE_TYPES, isSaleType, splitPolicyNames, wiredInputError, type SaleType, type WiredSale } from "@/lib/wired/types";
 import { loadWiredSales, putWiredSale, useWiredSales } from "@/components/wired/use-wired-sales";
@@ -33,6 +34,7 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
   const [cards, setCards] = useState<Card[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [doneMonths, setDoneMonths] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
 
   function analyze() {
@@ -79,7 +81,9 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
       return { ...c, result: { ok: x.ok, message: x.message, duplicate: x.duplicate, sale: x.sale } };
     }));
     const ok = r.results.filter((x) => x.ok).length;
-    setNotice(r.results.length ? `${ok}/${r.results.length}건 처리했습니다.` : r.message);
+    const months = [...new Set(r.results.filter((x) => x.ok && x.sale).map((x) => x.sale!.receivedAt.slice(0, 7)))].sort();
+    setNotice(r.results.length ? `${ok}/${r.results.length}건 처리했습니다.${months.length ? ` 접수월: ${months.map(monthLabel).join(", ")} — 판매내역·예산관리는 접수월 기준으로 조회됩니다.` : ""}` : r.message);
+    setDoneMonths(months);
     void loadWiredSales(true);
   }
 
@@ -112,7 +116,25 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
         </div>
       </section>
 
-      {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-800">✓ {notice}</p>}
+      {notice && (
+        <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-800">
+          ✓ {notice}
+          {doneMonths.length > 0 && (
+            <span className="mt-1.5 flex flex-wrap gap-2">
+              {doneMonths.map((m) => (
+                <span key={m} className="flex flex-wrap gap-1.5">
+                  <Link href={`/wired/sales?month=${m}`} className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-bold text-emerald-800">
+                    {monthLabel(m)} 판매내역 보기 →
+                  </Link>
+                  <Link href={`/wired/budget?month=${m}`} className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-bold text-emerald-800">
+                    {monthLabel(m)} 예산관리 보기 →
+                  </Link>
+                </span>
+              ))}
+            </span>
+          )}
+        </div>
+      )}
 
       {cards && cards.length === 0 && <p className="text-sm text-ink-sub">분석할 보고를 찾지 못했습니다. 양식의 &lsquo;고객명:&rsquo; 줄이 있는지 확인해 주세요.</p>}
 
@@ -176,6 +198,13 @@ function PreviewCard({
           보고 {card.report.index} · {f.customer || "(고객명 없음)"}
         </label>
         {done && <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">✓ {card.result!.duplicate ? "이미 등록됨" : "등록 완료"}</span>}
+        {done && card.result!.sale && (
+          <span className="text-xs font-bold text-ink">
+            접수월: {monthLabel(card.result!.sale.receivedAt.slice(0, 7))}{" "}
+            <Link href={`/wired/sales?month=${card.result!.sale.receivedAt.slice(0, 7)}`} className="ml-1 font-semibold text-brand underline">판매내역</Link>{" "}
+            <Link href={`/wired/budget?month=${card.result!.sale.receivedAt.slice(0, 7)}`} className="ml-1 font-semibold text-brand underline">예산관리</Link>
+          </span>
+        )}
         {card.result && !card.result.ok && <span className="text-xs font-semibold text-rose-600">등록 실패: {card.result.message}</span>}
       </div>
       <div className="mt-2 grid gap-x-6 sm:grid-cols-2">
@@ -228,13 +257,14 @@ function PreviewCard({
                 })}
                 <li className="text-[11px] text-ink-muted">
                   상품별 실적 {f.products.length}건 · 고객 접수 1건{!done && " · 판매번호는 등록할 때 부여 (판매구분·월별 따로)"}
+                  {card.saleType === "약정갱신" && ` · 개통관리 대상: ${f.products.filter((p) => p === "GTT").length ? "GTT 만" : "없음 (재약정)"}`}
                 </li>
               </ul>
             ) : (
               blank
             ),
           )}
-          {row("접수일", f.receivedAt || blank)}
+          {row("접수일", f.receivedAt ? <span>{f.receivedAt} <span className="text-[11px] font-semibold text-ink-sub">(접수월 {monthLabel(f.receivedAt.slice(0, 7))})</span></span> : blank)}
           {row("개통 예정일", f.scheduledAt || blank)}
           {row("동판", f.dongpan || blank)}
         </dl>

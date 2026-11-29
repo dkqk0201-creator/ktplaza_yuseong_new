@@ -244,7 +244,8 @@ test("14·15) 순신규/약정갱신 실적 구분, 상품별 개통·점장관�
   const sales = await getSales();
   const st = wiredStats(sales);
   const t = Object.fromEntries(st.bySaleType.map((x) => [x.group, [x.row.received, x.row.units, x.row.openedUnits, x.row.opened]]));
-  assert.deepEqual(t, { 순신규: [1, 3, 1, 0], 약정갱신: [1, 2, 2, 1] });
+  // 3차 규칙: 약정갱신 인터넷·TV 는 개통관리 대상이 아님 → 개통 완료 집계·확정 판단에서 빠짐 (실적 2건은 그대로)
+  assert.deepEqual(t, { 순신규: [1, 3, 1, 0], 약정갱신: [1, 2, 0, 0] });
   const sa = sales.find((s) => s.id === a.id)!;
   assert.equal(sa.opened, false, "3개 중 1개만 개통 → 아직 예정");
   assert.equal(sa.memoStatus, "처리완료");

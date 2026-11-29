@@ -9,7 +9,9 @@ import {
   isPartlyOpened,
   daysBetween,
   lineLabel,
+  monthLabel,
   monthRange,
+  noOpenTarget,
   openState,
   saleBudget,
   spotTotal,
@@ -94,7 +96,8 @@ export function UnitList({ sale, showPlan = false }: { sale: WiredSale; showPlan
         <li key={u.key} className="flex flex-wrap items-center gap-1 text-xs whitespace-nowrap">
           <span className="font-semibold tabular-nums text-ink-sub">No.{u.line!.no}</span>
           <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] font-semibold text-ink-sub">{u.product}</span>
-          {u.opened && <span className="text-[10px] font-bold text-emerald-700">✓개통</span>}
+          {u.opened && u.target && <span className="text-[10px] font-bold text-emerald-700">✓개통</span>}
+          {!u.target && <span className="text-[10px] text-ink-muted">재약정</span>}
           {showPlan && u.plan && <span className="max-w-[10rem] truncate text-ink-muted" title={u.plan}>{u.plan}</span>}
         </li>
       ))}
@@ -116,11 +119,18 @@ export function PolicyNames({ sale }: { sale: Pick<WiredSale, "otherName" | "oth
 }
 
 export function OpenBadge({ sale, today }: { sale: WiredSale; today: string }) {
+  if (noOpenTarget(sale)) {
+    return (
+      <span title="약정갱신 인터넷·TV 는 새로 개통하는 상품이 아니라 개통관리 대상이 아닙니다. 예산 확정 기준은 정해지지 않아 예정예산으로 둡니다." className="inline-flex items-center rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-ink-sub ring-1 ring-zinc-200 ring-inset">
+        개통 대상 없음 (약정갱신)
+      </span>
+    );
+  }
   if (isPartlyOpened(sale)) {
-    const done = sale.lines.filter((l) => l.opened).length;
+    const targets = unitsOf(sale).filter((u) => u.target);
     return (
       <span className="inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-amber-800 ring-1 ring-amber-300 ring-inset">
-        일부 개통 {done}/{sale.lines.length}
+        일부 개통 {targets.filter((u) => u.opened).length}/{targets.length}
       </span>
     );
   }
@@ -145,9 +155,23 @@ export function MemoBadge({ status }: { status: MemoStatus }) {
 /* ── 기간·직원 조회 조건 (집계 기준: 접수일) ── */
 export type PeriodMode = "month" | "range" | "all";
 
+/** 주소의 ?month=YYYY-MM (간편등록 결과에서 "그 달 보기"로 올 때) */
+function monthFromUrl(): string | null {
+  if (typeof window === "undefined") return null;
+  const m = new URLSearchParams(window.location.search).get("month");
+  return m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m) ? m : null;
+}
+
 export function usePeriod(today: string, initial: PeriodMode = "month") {
   const [mode, setMode] = useState<PeriodMode>(initial);
   const [month, setMonth] = useState(today.slice(0, 7));
+  useEffect(() => {
+    const m = monthFromUrl();
+    if (m) {
+      setMode("month");
+      setMonth(m);
+    }
+  }, []);
   const [from, setFrom] = useState(`${today.slice(0, 7)}-01`);
   const [to, setTo] = useState(today);
   const [seller, setSeller] = useState("");
@@ -177,9 +201,16 @@ export function PeriodFilter({
     return [...set].sort().reverse();
   }, [sales, p.month]);
   const sellers = useMemo(() => [...new Set(sales.map((s) => s.seller))].sort(), [sales]);
+  // 자료가 있는 달 (접수일 기준) — 월별 조회에서 다른 달 자료를 놓치지 않도록 바로가기
+  const dataMonths = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const s of sales) m.set(s.receivedAt.slice(0, 7), (m.get(s.receivedAt.slice(0, 7)) ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+  }, [sales]);
   const field = "h-9 rounded-lg border border-line bg-white px-2.5 text-sm text-ink";
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white p-3" role="group" aria-label="조회 조건">
+    <>
+    <div className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white p-3" role="group" aria-label="조회 조건">
       <span className="text-xs font-semibold text-ink-sub">접수일 기준</span>
       <select aria-label="기간 방식" value={p.mode} onChange={(e) => p.setMode(e.target.value as PeriodMode)} className={field}>
         <option value="month">월별</option>
@@ -228,6 +259,25 @@ export function PeriodFilter({
         ))}
       </select>
     </div>
+    {p.mode === "month" && dataMonths.length > 0 && (
+      <p className="mb-4 flex flex-wrap items-center gap-1.5 text-xs text-ink-sub" aria-label="자료가 있는 달">
+        자료가 있는 달 (접수일 기준):
+        {dataMonths.map(([m, n]) => (
+          <button
+            key={m}
+            type="button"
+            onClick={() => p.setMonth(m)}
+            aria-pressed={p.month === m}
+            className={`rounded-full px-2 py-0.5 font-semibold ring-1 ${p.month === m ? "bg-brand text-white ring-brand" : "bg-white text-ink-sub ring-line hover:ring-brand/50"}`}
+          >
+            {monthLabel(m)} {n}건
+          </button>
+        ))}
+        {!dataMonths.some(([m]) => m === p.month) && <span className="font-semibold text-amber-700">· {monthLabel(p.month)}에는 접수 자료가 없습니다</span>}
+      </p>
+    )}
+    {p.mode !== "month" && <div className="mb-2" />}
+    </>
   );
 }
 
@@ -283,7 +333,7 @@ export function SaleDetailDialog({ sale, today, onClose }: { sale: WiredSale; to
         {units[0]?.line && (
           <section aria-label="상품별 판매" className="mt-4 overflow-x-auto rounded-xl border border-line">
             <p className="border-b border-line px-3 py-2 text-sm font-bold text-ink">
-              상품별 판매 {units.length}건 <span className="text-xs font-normal text-ink-muted">(고객 접수 1건 · 예산은 접수 단위로 한 번만)</span>
+              상품별 판매 {units.length}건 <span className="text-xs font-normal text-ink-muted">(고객 접수 1건 · 예산은 접수 단위로 한 번만 · 개통관리 대상 {units.filter((u) => u.target).length}건)</span>
             </p>
             <table className="w-full text-sm">
               <thead className="bg-zinc-50 text-xs text-ink-sub">
@@ -299,7 +349,7 @@ export function SaleDetailDialog({ sale, today, onClose }: { sale: WiredSale; to
                     <td className="px-3 py-1.5 whitespace-nowrap font-semibold tabular-nums">{lineLabel(u.line)} <span className="text-[10px] font-normal text-ink-muted">({u.line!.month})</span></td>
                     <td className="px-3 py-1.5">{u.product}</td>
                     <td className="px-3 py-1.5">{u.plan || <span className="text-ink-muted">미입력</span>}</td>
-                    <td className="px-3 py-1.5 text-xs whitespace-nowrap">{u.opened ? <span className="font-bold text-emerald-700">완료 {u.line!.openedAt.slice(5, 16)}</span> : <span className="text-ink-sub">미완료</span>}</td>
+                    <td className="px-3 py-1.5 text-xs whitespace-nowrap">{!u.target ? <span className="text-ink-muted">대상 아님 (약정갱신 재약정)</span> : u.opened ? <span className="font-bold text-emerald-700">완료 {u.line!.openedAt.slice(5, 16)}</span> : <span className="text-ink-sub">미완료</span>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -350,7 +400,13 @@ export function SaleDetailDialog({ sale, today, onClose }: { sale: WiredSale; to
             </tbody>
           </table>
           <p className="px-3 py-1.5 text-[11px] text-ink-muted">
-            {sale.opened ? "모든 상품 개통 완료 → 확정예산" : isPartlyOpened(sale) ? "일부 상품만 개통 → 아직 예정예산 (상품별 금액 배분 정보가 없어 나누지 않음)" : "개통 미완료 → 예정예산"} · 상품이 여러 개여도 이 금액은 한 번만 · 충청정책은 충청정책 관리에서 등록
+            {sale.opened
+              ? "개통 대상 상품 모두 완료 → 확정예산"
+              : noOpenTarget(sale)
+                ? "약정갱신(개통 대상 없음) → 확정 기준 미정, 예정예산으로 둠"
+                : isPartlyOpened(sale)
+                  ? "일부 상품만 개통 → 아직 예정예산 (상품별 금액 배분 정보가 없어 나누지 않음)"
+                  : "개통 미완료 → 예정예산"} · 상품이 여러 개여도 이 금액은 한 번만 · 충청정책은 충청정책 관리에서 등록
           </p>
         </section>
 

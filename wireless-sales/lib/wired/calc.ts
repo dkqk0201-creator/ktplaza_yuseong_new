@@ -1,4 +1,4 @@
-import { SALE_TYPES, WIRED_DONGPAN, WIRED_PRODUCTS, type SaleType, type WiredLine, type WiredProduct, type WiredSale } from "@/lib/wired/types";
+import { SALE_TYPES, WIRED_DONGPAN, WIRED_PRODUCTS, isOpenTarget, type SaleType, type WiredLine, type WiredProduct, type WiredSale } from "@/lib/wired/types";
 
 /*
  * 유선 예산·개통 상태·실적 계산 (화면 공통, 저장하지 않음).
@@ -8,7 +8,9 @@ import { SALE_TYPES, WIRED_DONGPAN, WIRED_PRODUCTS, type SaleType, type WiredLin
  *   - 그외 = 총금액 1개 (정책명이 여러 개여도 한 번)
  *   - 충청 = 1차 보고 금액(spot) + 점장이 등록한 충청정책(spotEntries) 합계
  *   - 상품별 금액 배분 정보가 없으므로 예산을 상품에 나누지 않는다:
- *     확정예산 = 접수의 모든 상품이 개통 완료 / 하나라도 미완료면 예정예산 (일부만 개통된 접수는 "일부 개통"으로 표시)
+ *     확정예산 = 접수의 개통 대상 상품(순신규 전부·약정갱신 GTT)이 모두 개통 완료 / 하나라도 미완료면 예정예산
+ *     (일부만 개통된 접수는 "일부 개통"으로 표시). 약정갱신 인터넷·TV 는 개통 대상이 아니라 확정 판단에 넣지 않음.
+ *     GTT 없는 약정갱신(개통 대상 0개)은 확정 기준이 정해지지 않아 예정으로 둔다 — noOpenTarget() 으로 따로 표시.
  *   - 고객혜택번호·동판은 금액이 아니므로 계산에 넣지 않음
  *   - 예정예산 = 개통 완료 체크 안 된 판매 / 확정예산 = 개통 완료 체크된 판매 (겹치지 않음)
  *   - 무선 예산(lib/budget.ts 등)과 섞지 않는다 — 이 파일은 무선 판매를 받지 않는다.
@@ -69,11 +71,18 @@ export interface WiredUnit {
   product: WiredProduct;
   plan: string;
   opened: boolean;
+  /** 개통관리 대상 (약정갱신 인터넷·TV 등은 false — 실적·예산은 그대로) */
+  target: boolean;
 }
 
 export function unitsOf(s: WiredSale): WiredUnit[] {
-  if (s.lines.length > 0) return s.lines.map((l) => ({ key: l.id, sale: s, line: l, product: l.product, plan: l.plan, opened: l.opened }));
-  return s.products.map((p, i) => ({ key: `${s.id}#${i}`, sale: s, line: null, product: p, plan: "", opened: s.opened }));
+  if (s.lines.length > 0) return s.lines.map((l) => ({ key: l.id, sale: s, line: l, product: l.product, plan: l.plan, opened: l.opened, target: isOpenTarget(l.saleType, l.product) }));
+  return s.products.map((p, i) => ({ key: `${s.id}#${i}`, sale: s, line: null, product: p, plan: "", opened: s.opened, target: true }));
+}
+
+/** 개통 대상 상품이 하나도 없는 접수 (GTT 없는 약정갱신) — 예산 확정 기준 미정, 예정으로 둠 */
+export function noOpenTarget(s: WiredSale): boolean {
+  return s.lines.length > 0 && !s.lines.some((l) => isOpenTarget(l.saleType, l.product));
 }
 
 /** "순신규 No.3" (번호 없는 1차 등록은 "번호 없음") */
@@ -83,7 +92,7 @@ export function lineLabel(l: WiredLine | null): string {
 
 /** 일부 상품만 개통 완료 (예산은 아직 예정) */
 export function isPartlyOpened(s: WiredSale): boolean {
-  return s.lines.length > 0 && !s.opened && s.lines.some((l) => l.opened);
+  return s.lines.length > 0 && !s.opened && s.lines.some((l) => l.opened && isOpenTarget(l.saleType, l.product));
 }
 
 /* ── 개통 진행 상태 ── */
@@ -156,7 +165,9 @@ export interface WiredStatsRow {
   opened: number;
   /** 상품별 판매실적 합계 (상품 1개 = 1건, 추가TV 2대 = 2건) */
   units: number;
-  /** 그중 개통 완료된 상품 */
+  /** 그중 개통관리 대상 상품 (약정갱신 인터넷·TV 제외) */
+  targets: number;
+  /** 개통 대상 중 개통 완료된 상품 */
   openedUnits: number;
   /** 상품별 (판매 기준) — 인터넷+TV 판매는 인터넷 1, TV 1 */
   products: ProductCounts;
@@ -164,7 +175,7 @@ export interface WiredStatsRow {
   openedProducts: ProductCounts;
 }
 
-const emptyRow = (): WiredStatsRow => ({ received: 0, opened: 0, units: 0, openedUnits: 0, products: zeroProducts(), openedProducts: zeroProducts() });
+const emptyRow = (): WiredStatsRow => ({ received: 0, opened: 0, units: 0, targets: 0, openedUnits: 0, products: zeroProducts(), openedProducts: zeroProducts() });
 
 function add(row: WiredStatsRow, s: WiredSale) {
   row.received += 1;
@@ -172,7 +183,8 @@ function add(row: WiredStatsRow, s: WiredSale) {
   for (const u of unitsOf(s)) {
     row.units += 1;
     row.products[u.product] += 1;
-    if (u.opened) {
+    if (u.target) row.targets += 1;
+    if (u.target && u.opened) {
       row.openedUnits += 1;
       row.openedProducts[u.product] += 1;
     }
@@ -263,3 +275,6 @@ export function hasSpotNo(s: WiredSale, spotNo: string): boolean {
   const k = spotNo.trim();
   return !!k && (s.spotNo.trim() === k || s.spotEntries.some((e) => e.spotNo.trim() === k));
 }
+
+/** "2026-12" → "2026년 12월" */
+export const monthLabel = (m: string) => `${m.slice(0, 4)}년 ${Number(m.slice(5, 7))}월`;

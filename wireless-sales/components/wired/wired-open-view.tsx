@@ -15,6 +15,8 @@ import { OpenBadge, PeriodFilter, SaleDetailDialog, SaleTypeBadge, SumTile, Wire
  *   예산: 접수의 모든 상품이 완료되면 확정예산, 하나라도 남으면 예정예산 (상품별 금액 배분 정보가 없어 나누지 않음)
  * 날짜가 지나도 자동으로 완료 처리하지 않는다 — 점장이 확인 후 체크. 해제도 가능, 완료·해제·예정일 변경은 이력에 남는다.
  * 1차에 등록된 접수(상품 행 없음)는 접수 단위로 한 줄 (번호 없음).
+ * 3차: 개통관리 대상 = 순신규 모든 상품 + 약정갱신 GTT. 약정갱신 인터넷·TV(·추가TV)는 재약정이라 목록에서 뺀다
+ *      (판매번호·상품별 실적·예산·이력은 그대로 — 화면에서만 제외). GTT 없는 약정갱신은 이 목록에 나오지 않는다.
  */
 export function WiredOpenView({ today }: { today: string }) {
   return <WiredGate>{(sales) => <Body sales={sales} today={today} />}</WiredGate>;
@@ -34,7 +36,9 @@ function rowsOf(sales: readonly WiredSale[], today: string): Row[] {
   const out: Row[] = [];
   for (const s of sales) {
     const units = unitsOf(s);
-    if (units.length > 0 && units[0].line) for (const u of units) out.push({ key: u.key, sale: s, units: [u], state: unitOpenState(u, today) });
+    if (units.length > 0 && units[0].line) {
+      for (const u of units) if (u.target) out.push({ key: u.key, sale: s, units: [u], state: unitOpenState(u, today) });
+    }
     else out.push({ key: s.id, sale: s, units, state: units[0] ? unitOpenState(units[0], today) : s.opened ? "done" : s.scheduledAt <= today ? "check" : "scheduled" });
   }
   return out;
@@ -77,11 +81,11 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
     const line = u?.line ?? null;
     const done = !(line ? line.opened : s.opened);
     const what = line ? `${s.customer} · ${lineLabel(line)} ${line.product}` : `${s.customer} (${s.products.join("+")})`;
-    const others = line ? s.lines.filter((l) => l.id !== line.id) : [];
+    const others = line ? unitsOf(s).filter((x) => x.target && x.line && x.line.id !== line.id).map((x) => x.line!) : [];
     const allAfter = line ? done && others.every((l) => l.opened) : done;
     const budgetNote = line
       ? allAfter
-        ? "이 고객의 모든 상품이 개통 완료되어 예산이 확정예산으로 바뀝니다."
+        ? "이 고객의 개통 대상 상품이 모두 개통 완료되어 예산이 확정예산으로 바뀝니다."
         : done
           ? `이 고객의 다른 상품 ${others.filter((l) => !l.opened).length}개가 아직 미완료라 예산은 예정예산으로 남습니다.`
           : "이 고객의 예산은 예정예산으로 돌아갑니다."
@@ -136,7 +140,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
             전체 보기
           </button>
         )}
-        <span className="text-xs text-ink-muted">상품마다 따로 체크합니다. 날짜가 지나도 자동 완료되지 않습니다. 고객의 모든 상품이 완료되면 예산이 확정됩니다.</span>
+        <span className="text-xs text-ink-muted">상품마다 따로 체크합니다 (약정갱신은 GTT 만 — 인터넷·TV 재약정은 개통관리 대상 아님). 날짜가 지나도 자동 완료되지 않습니다. 고객의 개통 대상 상품이 모두 완료되면 예산이 확정됩니다.</span>
       </div>
       {msg && <p role={msg.ok ? "status" : "alert"} className={`mb-3 rounded-lg px-4 py-2 text-sm font-semibold ${msg.ok ? "border border-emerald-200 bg-emerald-50 text-emerald-800" : "border border-rose-200 bg-rose-50 text-rose-700"}`}>{msg.ok ? "✓ " : ""}{msg.text}</p>}
       {rows.length === 0 ? (

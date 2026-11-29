@@ -10,7 +10,8 @@ import { PeriodFilter, SumTile, WiredGate, usePeriod } from "@/components/wired/
  * 유선 실적현황.
  *   고객 접수 = 기간 안에 접수된 고객 건수 (고객 1명이 인터넷·TV·GTT 여도 1건)
  *   상품별 판매실적 = 상품마다 1건 (인터넷·TV·GTT = 3건, 추가TV 2대 = 2건) — 판매번호 1개 = 1건
- *   개통 완료 = 상품마다 따로 체크 (고객 단위 완료 = 모든 상품 완료)
+ *   개통 완료 = 상품마다 따로 체크 (고객 단위 완료 = 개통 대상 상품 모두 완료). 개통 대상 = 순신규 전부 + 약정갱신 GTT
+ *     (약정갱신 인터넷·TV 는 재약정이라 개통 대상이 아니지만 상품별 판매실적에는 그대로 들어감)
  *   순신규 / 약정갱신 따로 집계 (1차 이전 등록은 "미지정")
  *   기간 기준 = 접수일 (lib/wired/calc.ts WIRED_PERIOD_BASIS 에서 바꿀 수 있음)
  */
@@ -22,15 +23,15 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
   const p = usePeriod(today);
   const rows = useMemo(() => applyFilter(sales, p.filter), [sales, p.filter]);
   const st = useMemo(() => wiredStats(rows), [rows]);
-  const rate = st.total.units ? Math.round((st.total.openedUnits / st.total.units) * 100) : 0;
+  const rate = st.total.targets ? Math.round((st.total.openedUnits / st.total.targets) * 100) : 0;
   const type = (g: string) => st.bySaleType.find((x) => x.group === g)?.row;
   return (
     <>
       <PeriodFilter p={p} sales={sales} />
       <p className="mb-2 text-xs text-ink-muted">기간 기준: {WIRED_PERIOD_BASIS_LABEL} · 고객 접수는 고객 단위로 한 번, 상품별 판매실적은 상품마다 1건 (인터넷·TV·GTT = 3건, 추가TV 2대 = 2건).</p>
       <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <SumTile label="고객 접수" value={`${st.total.received}건`} note={`모든 상품 개통 완료 ${st.total.opened}건`} />
-        <SumTile label="상품별 판매실적" value={`${st.total.units}건`} tone="brand" note={`개통 완료 ${st.total.openedUnits}건 (${rate}%)`} />
+        <SumTile label="고객 접수" value={`${st.total.received}건`} note={`개통 대상 모두 완료 ${st.total.opened}건`} />
+        <SumTile label="상품별 판매실적" value={`${st.total.units}건`} tone="brand" note={`개통 대상 ${st.total.targets}건 중 완료 ${st.total.openedUnits}건 (${rate}%)`} />
         <SumTile label="순신규 (상품별)" value={`${type("순신규")?.units ?? 0}건`} note={`고객 ${type("순신규")?.received ?? 0}건`} />
         <SumTile label="약정갱신 (상품별)" value={`${type("약정갱신")?.units ?? 0}건`} note={`고객 ${type("약정갱신")?.received ?? 0}건`} />
       </div>
@@ -62,7 +63,7 @@ function StatsTable({ title, head, rows }: { title: string; head: string; rows: 
             <th scope="col" className="px-3 py-2 text-left font-semibold">{head}</th>
             <th scope="col" className="px-3 py-2 text-right font-semibold">고객 접수</th>
             <th scope="col" className="px-3 py-2 text-right font-semibold">상품별 판매</th>
-            <th scope="col" className="px-3 py-2 text-right font-semibold">상품 개통 완료</th>
+            <th scope="col" className="px-3 py-2 text-right font-semibold">개통 완료 / 대상</th>
             {PRODUCT_ORDER.map((p) => (
               <th key={p} scope="col" className="px-3 py-2 text-right font-semibold whitespace-nowrap">{p}</th>
             ))}
@@ -74,7 +75,7 @@ function StatsTable({ title, head, rows }: { title: string; head: string; rows: 
               <th scope="row" className="px-3 py-2 text-left font-semibold">{key}</th>
               <td className="px-3 py-2 text-right">{row.received}</td>
               <td className="px-3 py-2 text-right font-semibold">{row.units}</td>
-              <td className="px-3 py-2 text-right text-emerald-700">{row.openedUnits}</td>
+              <td className="px-3 py-2 text-right text-emerald-700">{row.openedUnits} / {row.targets}</td>
               {PRODUCT_ORDER.map((p) => (
                 <td key={p} className="px-3 py-2 text-right">
                   {row.products[p]}

@@ -24,6 +24,15 @@ export const SALE_TYPES = ["순신규", "약정갱신"] as const;
 export type SaleType = (typeof SALE_TYPES)[number];
 export const isSaleType = (v: unknown): v is SaleType => v === "순신규" || v === "약정갱신";
 
+/**
+ * 개통관리 대상 (3차, 2026-11-30): 순신규는 모든 상품, 약정갱신은 GTT 만.
+ * 약정갱신 인터넷·TV(·추가TV)는 기존 회선 재약정이라 새로 개통할 대상이 아니다 —
+ * 판매번호·상품별 실적·예산은 그대로이고 개통관리 목록과 "개통 완료" 판단에서만 빠진다.
+ */
+export function isOpenTarget(saleType: SaleType, product: WiredProduct): boolean {
+  return saleType === "순신규" || product === "GTT";
+}
+
 /** 상품 1개 (유선상품판매 1행) */
 export interface WiredLine {
   id: string;
@@ -91,7 +100,8 @@ export interface WiredSale {
   dongpan: string;
   /** 점장관리 원문 (자르거나 바꾸지 않음) */
   memo: string;
-  /** 개통 완료 — 상품 행이 있으면 "모든 상품 개통 완료"일 때만 true (예산 확정 기준), 이전 등록은 접수 단위 체크 */
+  /** 개통 완료 — 상품 행이 있으면 "개통 대상 상품(순신규 전부·약정갱신 GTT)이 모두 완료"일 때만 true (예산 확정 기준),
+   *  개통 대상이 없는 약정갱신은 false (확정 기준 미정 → 예정), 이전 등록은 접수 단위 체크 */
   opened: boolean;
   openedAt: string;
   openedBy: string;
@@ -210,14 +220,27 @@ export function parseWiredSale(raw: unknown): WiredSale | null {
   ) {
     return null;
   }
+  const ls = lines as WiredLine[];
+  // 개통 완료(= 예산 확정) 판단은 화면 규칙으로 다시 계산: 개통 대상 상품(순신규 전부·약정갱신 GTT)이 모두 완료일 때.
+  // 개통 대상이 하나도 없는 접수(GTT 없는 약정갱신)는 확정 기준이 정해지지 않아 예정으로 둔다 (자동 확정하지 않음).
+  let opened = o.opened;
+  let openedAt = o.openedAt;
+  let openedBy = o.openedBy;
+  if (ls.length > 0) {
+    const targets = ls.filter((l) => isOpenTarget(l.saleType, l.product));
+    opened = targets.length > 0 && targets.every((l) => l.opened);
+    const last = opened ? [...targets].sort((a, b) => b.openedAt.localeCompare(a.openedAt))[0] : null;
+    openedAt = last ? last.openedAt : "";
+    openedBy = last ? last.openedBy : "";
+  }
   return {
     id: o.id, createdAt: o.createdAt, customer: o.customer, line: o.line, seller: o.seller,
     products: products as WiredProduct[], receivedAt: o.receivedAt, scheduledAt: o.scheduledAt, plan: o.plan,
     benefit: o.benefit, benefitNo: o.benefitNo, kos: o.kos, otherName: o.otherName, other: o.other,
-    spotNo: o.spotNo, spot: o.spot, dongpan: o.dongpan, memo: o.memo, opened: o.opened, openedAt: o.openedAt,
-    openedBy: o.openedBy, memoStatus: o.memoStatus as MemoStatus, memoUpdatedAt: o.memoUpdatedAt,
+    spotNo: o.spotNo, spot: o.spot, dongpan: o.dongpan, memo: o.memo, opened, openedAt,
+    openedBy, memoStatus: o.memoStatus as MemoStatus, memoUpdatedAt: o.memoUpdatedAt,
     updatedAt: o.updatedAt, version: o.version,
-    saleType: o.saleType as SaleType | "", lines: lines as WiredLine[], spotEntries: spotEntries as WiredSpotEntry[],
+    saleType: o.saleType as SaleType | "", lines: ls, spotEntries: spotEntries as WiredSpotEntry[],
   };
 }
 

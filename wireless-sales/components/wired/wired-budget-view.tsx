@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { BUDGET_SCOPE_LABEL, applyFilter, inScope, isPartlyOpened, saleBudget, sumBudget, type BudgetScope } from "@/lib/wired/calc";
+import { BUDGET_SCOPE_LABEL, applyFilter, inScope, isPartlyOpened, noOpenTarget, saleBudget, sumBudget, type BudgetScope } from "@/lib/wired/calc";
 import type { WiredSale } from "@/lib/wired/types";
 import { EmptyBox, FilterChips } from "@/components/work-ui";
 import { OpenBadge, PeriodFilter, PolicyNames, SaleDetailDialog, SaleTypeBadge, SumTile, UnitList, WiredGate, lineText, md, signedWon, usePeriod, won } from "@/components/wired/wired-common";
@@ -54,6 +54,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
   const planned = sumBudget(inPeriod.filter((s) => !s.opened));
   const confirmed = sumBudget(inPeriod.filter((s) => s.opened));
   const partly = inPeriod.filter(isPartlyOpened).length;
+  const renewNoTarget = inPeriod.filter(noOpenTarget).length;
   const rows = useMemo(
     () => scoped.filter((s) => focus === "all" || saleBudget(s)[focus] > 0).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt) || a.createdAt.localeCompare(b.createdAt)),
     [scoped, focus],
@@ -76,7 +77,8 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
           ]}
         />
         <span className="text-xs text-ink-muted">
-          예정 = 개통 완료 전 · 확정 = 고객의 모든 상품 개통 완료 (서로 겹치지 않음){partly > 0 && ` · 일부 상품만 개통된 ${partly}건은 예정에 포함`}
+          예정 = 개통 완료 전 · 확정 = 고객의 개통 대상 상품 모두 개통 완료 (서로 겹치지 않음, 약정갱신은 GTT 만 개통 대상){partly > 0 && ` · 일부 상품만 개통된 ${partly}건은 예정에 포함`}
+          {renewNoTarget > 0 && <b className="ml-1 text-amber-700">· GTT 없는 약정갱신 {renewNoTarget}건은 확정 기준이 정해지지 않아 예정에 포함</b>}
         </span>
       </div>
 
