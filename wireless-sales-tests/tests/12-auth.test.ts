@@ -35,6 +35,7 @@ import { GET as extrasGET } from "@/app/api/budget/extras/route";
 import { GET as wiredSalesGET, POST as wiredSalesPOST } from "@/app/api/wired/sales/route";
 import { POST as wiredChangePOST } from "@/app/api/wired/change/route";
 import { GET as wiredHistoryGET } from "@/app/api/wired/history/route";
+import { POST as wiredSpotPOST } from "@/app/api/wired/spot/route";
 import { POST as linkPOST } from "@/app/api/sales/link/route";
 import { GET as boardGET, POST as boardPOST } from "@/app/api/goals/board/route";
 
@@ -81,6 +82,7 @@ const ROUTES: [string, "GET" | "POST", Handler, unknown][] = [
   ["/api/wired/sales", "POST", wiredSalesPOST, { items: [] }],
   ["/api/wired/change", "POST", wiredChangePOST, { op: "memo", id: "w-00000000-0000", version: 1, status: "확인" }],
   ["/api/wired/history?id=w-00000000-0000", "GET", wiredHistoryGET, undefined],
+  ["/api/wired/spot", "POST", wiredSpotPOST, { op: "spotCancel", batchId: "wb-000000-test" }],
 ];
 
 function req(url: string, method: string, body: unknown, headers: Record<string, string>) {
@@ -113,7 +115,7 @@ test("2) 모든 업무 API 파일: 내보낸 GET·POST 의 첫 동작이 require
   const walk = (d: string) => { for (const f of readdirSync(d)) { const p = path.join(d, f); if (statSync(p).isDirectory()) walk(p); else if (f === "route.ts") files.push(p); } };
   walk(path.join(WS, "app/api"));
   const business = files.filter((f) => !f.includes(`${path.sep}auth${path.sep}`));
-  assert.equal(business.length, 21);
+  assert.equal(business.length, 22);
   let handlers = 0;
   for (const f of business) {
     const src = readFileSync(f, "utf8");

@@ -1,19 +1,44 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { BUDGET_SCOPE_LABEL, applyFilter, inScope, saleBudget, sumBudget, type BudgetScope } from "@/lib/wired/calc";
+import { BUDGET_SCOPE_LABEL, applyFilter, inScope, isPartlyOpened, saleBudget, sumBudget, type BudgetScope } from "@/lib/wired/calc";
 import type { WiredSale } from "@/lib/wired/types";
 import { EmptyBox, FilterChips } from "@/components/work-ui";
-import { OpenBadge, PeriodFilter, ProductBadges, SaleDetailDialog, SumTile, WiredGate, lineText, md, signedWon, usePeriod, won } from "@/components/wired/wired-common";
+import { OpenBadge, PeriodFilter, PolicyNames, SaleDetailDialog, SaleTypeBadge, SumTile, UnitList, WiredGate, lineText, md, signedWon, usePeriod, won } from "@/components/wired/wired-common";
+import { OtherPolicyTab, SpotPolicyTab } from "@/components/wired/wired-policy-views";
 
 /*
  * 유선 예산관리 (유선 전용 — 무선예산과 합산하지 않음).
  *   유선 잔여예산 = 확보금액(KOS제외) + 그외(스팟제외) + 충청정책(스팟) − 고객혜택
  *   전체 / 예정예산(개통 미완료) / 확정예산(개통 완료) 구분 — 개통 완료 체크를 바꾸면 자동으로 옮겨 감.
  *   금액 칸을 누르면 그 금액이 들어 있는 판매만 아래 목록에.
+ *   2차: 예산은 고객 접수 단위로 한 번만 (상품 3개여도 곱하지 않음), 모든 상품 개통 완료 → 확정.
+ *        탭: 예산 현황 / 그외 정책 관리 / 충청정책 관리 (새 사이드바 메뉴 없이 이 화면 안에서)
  */
 export function WiredBudgetView({ today }: { today: string }) {
-  return <WiredGate>{(sales) => <Body sales={sales} today={today} />}</WiredGate>;
+  const [tab, setTab] = useState<"budget" | "other" | "spot">("budget");
+  return (
+    <WiredGate>
+      {(sales) => (
+        <>
+          <div className="mb-3 flex flex-wrap gap-1 rounded-xl border border-line bg-white p-1" role="tablist" aria-label="유선 예산관리 탭">
+            {([
+              ["budget", "예산 현황"],
+              ["other", "그외 정책 관리"],
+              ["spot", "충청정책 관리"],
+            ] as const).map(([k, label]) => (
+              <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold whitespace-nowrap ${tab === k ? "bg-brand text-white" : "text-ink-sub hover:bg-zinc-50"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {tab === "budget" && <Body sales={sales} today={today} />}
+          {tab === "other" && <OtherPolicyTab sales={sales} today={today} />}
+          {tab === "spot" && <SpotPolicyTab sales={sales} today={today} />}
+        </>
+      )}
+    </WiredGate>
+  );
 }
 
 type Focus = "all" | "kos" | "other" | "spot" | "benefit";
@@ -28,8 +53,9 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
   const t = sumBudget(scoped);
   const planned = sumBudget(inPeriod.filter((s) => !s.opened));
   const confirmed = sumBudget(inPeriod.filter((s) => s.opened));
+  const partly = inPeriod.filter(isPartlyOpened).length;
   const rows = useMemo(
-    () => scoped.filter((s) => focus === "all" || s[focus] > 0).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt) || a.createdAt.localeCompare(b.createdAt)),
+    () => scoped.filter((s) => focus === "all" || saleBudget(s)[focus] > 0).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt) || a.createdAt.localeCompare(b.createdAt)),
     [scoped, focus],
   );
   const rowSum = sumBudget(rows);
@@ -49,7 +75,9 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
             { value: "confirmed", label: "확정예산", count: confirmed.count },
           ]}
         />
-        <span className="text-xs text-ink-muted">예정 = 개통 완료 체크 전 · 확정 = 개통 완료 체크 (서로 겹치지 않음)</span>
+        <span className="text-xs text-ink-muted">
+          예정 = 개통 완료 전 · 확정 = 고객의 모든 상품 개통 완료 (서로 겹치지 않음){partly > 0 && ` · 일부 상품만 개통된 ${partly}건은 예정에 포함`}
+        </span>
       </div>
 
       <section aria-label="유선 예산 합계" className="mb-4">
@@ -85,8 +113,8 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
           <table className="w-full min-w-[1150px] text-sm tabular-nums">
             <thead className="bg-zinc-50 text-xs text-ink-sub">
               <tr>
-                {["접수일", "고객명", "접속번호", "판매자", "상품", "확보(KOS제외)", "그외(스팟제외)", "충청정책(스팟)", "고객혜택", "잔여", "구분", ""].map((h, i) => (
-                  <th key={i} scope="col" className={`px-3 py-2.5 font-semibold whitespace-nowrap ${i >= 5 && i <= 9 ? "text-right" : "text-left"}`}>{h}</th>
+                {["접수일", "판매구분", "고객명", "접속번호", "판매자", "상품별 판매", "확보(KOS제외)", "그외(스팟제외)", "충청정책(스팟)", "고객혜택", "잔여", "구분", ""].map((h, i) => (
+                  <th key={i} scope="col" className={`px-3 py-2.5 font-semibold whitespace-nowrap ${i >= 6 && i <= 10 ? "text-right" : "text-left"}`}>{h}</th>
                 ))}
               </tr>
             </thead>
@@ -96,13 +124,14 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
                 return (
                   <tr key={s.id}>
                     <td className="px-3 py-2.5 whitespace-nowrap">{md(s.receivedAt)}</td>
+                    <td className="px-3 py-2.5"><SaleTypeBadge type={s.saleType} /></td>
                     <td className="px-3 py-2.5 whitespace-nowrap font-semibold">{s.customer}</td>
                     <td className="px-3 py-2.5 whitespace-nowrap">{lineText(s.line)}</td>
                     <td className="px-3 py-2.5 whitespace-nowrap">{s.seller}</td>
-                    <td className="px-3 py-2.5"><ProductBadges products={s.products} /></td>
+                    <td className="px-3 py-2.5"><UnitList sale={s} /></td>
                     <td className="px-3 py-2.5 text-right whitespace-nowrap">{won(s.kos)}</td>
-                    <td className="px-3 py-2.5 text-right whitespace-nowrap">{won(s.other)}{s.otherName && <span className="block text-[10px] text-ink-muted">{s.otherName}</span>}</td>
-                    <td className="px-3 py-2.5 text-right whitespace-nowrap">{won(s.spot)}{s.spotNo && <span className="block text-[10px] text-ink-muted">{s.spotNo}</span>}</td>
+                    <td className="px-3 py-2.5 text-right whitespace-nowrap">{won(s.other)}<span className="mt-0.5 block"><PolicyNames sale={s} /></span></td>
+                    <td className="px-3 py-2.5 text-right whitespace-nowrap">{won(b.spot)}{(s.spotNo || s.spotEntries.length > 0) && <span className="block text-[10px] text-ink-muted">{[s.spotNo, ...s.spotEntries.map((e) => e.spotNo)].filter(Boolean).join(", ")}</span>}</td>
                     <td className="px-3 py-2.5 text-right whitespace-nowrap text-rose-600">−{won(s.benefit)}</td>
                     <td className="px-3 py-2.5 text-right whitespace-nowrap font-semibold">{signedWon(b.remaining)}</td>
                     <td className="px-3 py-2.5"><OpenBadge sale={s} today={today} /></td>
@@ -117,7 +146,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
             </tbody>
             <tfoot className="border-t-2 border-line bg-zinc-50 font-bold">
               <tr>
-                <td className="px-3 py-2.5" colSpan={5}>목록 합계 ({rowSum.count}건)</td>
+                <td className="px-3 py-2.5" colSpan={6}>목록 합계 (고객 접수 {rowSum.count}건)</td>
                 <td className="px-3 py-2.5 text-right">{won(rowSum.kos)}</td>
                 <td className="px-3 py-2.5 text-right">{won(rowSum.other)}</td>
                 <td className="px-3 py-2.5 text-right">{won(rowSum.spot)}</td>

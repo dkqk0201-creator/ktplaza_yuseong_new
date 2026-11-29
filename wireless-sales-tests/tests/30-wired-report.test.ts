@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { STAFF_NAMES } from "../harness/staff.ts";
-import { WIRED_REPORT_TEMPLATE, parseNameAmount, parseWiredAmount, parseWiredDate, parseWiredProducts, parseWiredReports, splitPlans } from "@/lib/wired/report";
+import { WIRED_REPORT_TEMPLATE, assignPlans, parseNameAmount, parseWiredAmount, parseWiredDate, parseWiredItems, parseWiredProducts, parseWiredReports, splitPlans } from "@/lib/wired/report";
 import { inScope, isOverdue, openState, saleBudget, sumBudget, wiredStats, dongpanGroup, applyFilter, monthRange, findLikelyDuplicate } from "@/lib/wired/calc";
 import type { WiredSale } from "@/lib/wired/types";
 
@@ -13,6 +13,7 @@ const S = STAFF_NAMES[0];
 
 function report(o: Record<string, string> = {}) {
   const v = {
+    판매구분: "순신규",
     고객명: "가짜유선고객",
     접속번호: "0420001234",
     판매자: S,
@@ -32,14 +33,16 @@ function report(o: Record<string, string> = {}) {
   return ["[KT플라자 유성점 유선 판매보고]", "", ...Object.entries(v).map(([k, x]) => `${k}: ${x}`)].join("\n");
 }
 
-test("1) 양식 그대로 → 항목별 값 (접속번호 앞자리 0·고객혜택번호 그대로, 금액·정책명·충청번호 분리)", () => {
+test("1) 1차 양식(+판매구분) → 항목별 값 (접속번호 앞자리 0·고객혜택번호 그대로, 금액·정책명·충청번호 분리)", () => {
   const [r] = parseWiredReports(report(), TODAY, STAFF_NAMES);
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.fields, {
+    saleType: "순신규",
     customer: "가짜유선고객",
     line: "0420001234",
     seller: S,
     products: ["인터넷", "TV"],
+    plans: ["기가 500M", "베이직"],
     receivedAt: "2026-11-20",
     scheduledAt: "2026-11-25",
     plan: "인터넷: 기가 500M / TV: 베이직",
@@ -54,6 +57,7 @@ test("1) 양식 그대로 → 항목별 값 (접속번호 앞자리 0·고객혜
     memo: "기존 인터넷 해지 위약금 확인 필요. 설치 후 고객 연락 요청.",
   });
   assert.ok(WIRED_REPORT_TEMPLATE.includes("확보금액(KOS제외):") && WIRED_REPORT_TEMPLATE.includes("점장관리:"));
+  assert.ok(r.warnings.some((w) => w.includes("이전 양식의 충청정책")), "1차 양식 충청 줄은 읽되 안내");
 });
 
 test("2) 점장관리 여러 줄 원문 보존, 여러 보고 한 번에, 고객혜택번호 vs 고객혜택 구분", () => {
@@ -73,7 +77,8 @@ test("2) 점장관리 여러 줄 원문 보존, 여러 보고 한 번에, 고객
 
 test("3) 상품명: 복수 상품·추가TV 수량·띄어쓰기, 모르는 상품은 오류", () => {
   assert.deepEqual(parseWiredProducts("인터넷, TV").products, ["인터넷", "TV"]);
-  assert.deepEqual(parseWiredProducts("TV+인터넷+GTT").products, ["인터넷", "TV", "GTT"]);
+  assert.deepEqual(parseWiredProducts("TV+인터넷+GTT").products, ["TV", "인터넷", "GTT"], "적은 순서 그대로 (요금제 순서와 맞추려고)");
+  assert.deepEqual(parseWiredItems("인터넷, 추가TV 2대").items, [{ product: "인터넷", qty: 1 }, { product: "추가TV", qty: 2 }]);
   assert.deepEqual(parseWiredProducts("인터넷 추가 TV 2대").products, ["인터넷", "추가TV", "추가TV"]);
   assert.deepEqual(parseWiredProducts("tv 추가티비x2").products, ["TV", "추가TV", "추가TV"]);
   assert.deepEqual(parseWiredProducts("인터넷 및 티비").products, ["인터넷", "TV"]);
@@ -102,7 +107,7 @@ test("4) 금액·날짜·정책 읽기 (못 읽으면 0이 아니라 오류)", (
   assert.ok(r.errors.some((e) => e.includes("접수일")));
 });
 
-test("5) 필수값 누락·판매자 미등록·개통일이 접수일보다 앞섬·그외 정책명 없음 → 등록 불가", () => {
+test("5) 필수값 누락·판매자 미등록·개통일이 접수일보다 앞섬 → 등록 불가, 그외 정책명 없음 → 경고만", () => {
   const miss = parseWiredReports(report({ 접속번호: "", 개통일: "" }), TODAY, STAFF_NAMES)[0];
   assert.ok(miss.errors.some((e) => e.startsWith("접속번호")));
   assert.ok(miss.errors.some((e) => e.startsWith("개통일")));
@@ -115,7 +120,10 @@ test("5) 필수값 누락·판매자 미등록·개통일이 접수일보다 앞
   const back = parseWiredReports(report({ 접수일: "11.25", 개통일: "11.20" }), TODAY, STAFF_NAMES)[0];
   assert.ok(back.errors.some((e) => e.includes("앞섭니다")));
   const noName = parseWiredReports(report({ "그외(스팟제외)": "5만" }), TODAY, STAFF_NAMES)[0];
-  assert.ok(noName.errors.some((e) => e.includes("정책명")));
+  assert.deepEqual(noName.errors, [], "정책명이 없다는 이유로 막지 않음");
+  assert.equal(noName.otherNameMissing, true);
+  assert.ok(noName.warnings.some((w) => w.includes("정책명 확인 필요")));
+  assert.equal(noName.fields.other, 50000);
   const dong = parseWiredReports(report({ 동판: "중동" }), TODAY, STAFF_NAMES)[0];
   assert.equal(dong.fields.dongpan, "중동", "동판 원문 그대로");
   assert.ok(dong.warnings.some((w) => w.includes("기타")));
@@ -134,7 +142,8 @@ function sale(o: Partial<WiredSale> = {}): WiredSale {
   return {
     id: `w-00000000-0000-0000-0000-${String(n).padStart(12, "0")}`, createdAt: "2026-11-01 10:00:00", customer: `고객${n}`, line: `04200000${n}`, seller: S,
     products: ["인터넷"], receivedAt: "2026-11-10", scheduledAt: "2026-11-20", plan: "", benefit: 0, benefitNo: "", kos: 0, otherName: "", other: 0, spotNo: "", spot: 0,
-    dongpan: "", memo: "", opened: false, openedAt: "", openedBy: "", memoStatus: "미확인", memoUpdatedAt: "", updatedAt: "", version: 1, ...o,
+    dongpan: "", memo: "", opened: false, openedAt: "", openedBy: "", memoStatus: "미확인", memoUpdatedAt: "", updatedAt: "", version: 1,
+    saleType: "", lines: [], spotEntries: [], ...o,
   };
 }
 
@@ -193,9 +202,21 @@ test("10) 기간(접수일)·판매자 필터, 월 범위, 중복 의심 찾기"
   assert.equal(findLikelyDuplicate([d], "0420001234", "2026-11-06", ["인터넷", "TV"]), undefined);
 });
 
-test("11) 여러 상품인데 요금제에 상품 이름이 있으면 경고 없음, 이름 없이 하나만 있으면 경고", () => {
-  const one = parseWiredReports(report({ 상품명: "TV 추가TV", 요금제: "TV: 베이직" }), TODAY, STAFF_NAMES)[0];
-  assert.ok(!one.warnings.some((w) => w.includes("요금제가 하나만")));
-  const bare = parseWiredReports(report({ 상품명: "인터넷+TV", 요금제: "기가 결합" }), TODAY, STAFF_NAMES)[0];
-  assert.ok(bare.warnings.some((w) => w.includes("요금제가 하나만")));
+test("11) 요금제는 상품명 순서대로 짝지음 — 개수가 다르면 다른 상품 요금제를 쓰지 않고 오류", () => {
+  const items = parseWiredItems("인터넷, TV, GTT").items;
+  assert.deepEqual(assignPlans("기가 500M, 베이직, GTT 기본", items), { plans: ["기가 500M", "베이직", "GTT 기본"], error: null });
+  assert.deepEqual(assignPlans("TV: 베이직, 인터넷: 기가, GTT: 기본", items).plans, ["기가", "베이직", "기본"], "상품 이름을 붙이면 이름대로");
+  const two = assignPlans("기가 500M, 베이직", items);
+  assert.ok(two.error && two.error.includes("상품 3개") && two.error.includes("요금제가 2개"));
+  assert.deepEqual(two.plans, ["", "", ""], "임의로 채우지 않음");
+  assert.deepEqual(assignPlans("", items).plans, ["", "", ""], "요금제 비어 있으면 빈 칸 (경고만)");
+  assert.deepEqual(assignPlans("기가 슬림 / 결합", parseWiredItems("인터넷").items).plans, ["기가 슬림 / 결합"], "상품 1개면 원문 전체");
+  // 추가TV 2대 = 요금제 1개를 두 대에
+  const r = parseWiredReports(report({ 상품명: "TV, 추가TV 2대", 요금제: "베이직, 추가TV 요금" }), TODAY, STAFF_NAMES)[0];
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.fields.products, ["TV", "추가TV", "추가TV"]);
+  assert.deepEqual(r.fields.plans, ["베이직", "추가TV 요금", "추가TV 요금"]);
+  const bad = parseWiredReports(report({ 상품명: "인터넷+TV", 요금제: "기가 결합" }), TODAY, STAFF_NAMES)[0];
+  assert.ok(bad.errors.some((e) => e.startsWith("요금제 확인 필요")), "인터넷+TV 에 요금제 1개 → 등록 전 확인");
+  assert.ok(!bad.errors.some((e) => e.startsWith("상품명")), "상품이 여러 개인 것 자체는 오류 아님");
 });

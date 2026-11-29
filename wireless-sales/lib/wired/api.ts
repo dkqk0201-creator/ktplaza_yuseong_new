@@ -50,9 +50,10 @@ export async function registerWiredSales(items: { requestId: string; sale: Wired
 
 export type ChangeRequest =
   | { op: "open"; id: string; version: number; done: boolean }
+  | { op: "lineOpen"; id: string; lineId: string; version: number; done: boolean }
   | { op: "schedule"; id: string; version: number; date: string }
   | { op: "memo"; id: string; version: number; status: MemoStatus }
-  | { op: "budget"; id: string; version: number; kos: number; otherName: string; other: number; spotNo: string; spot: number; benefit: number };
+  | { op: "budget"; id: string; version: number; kos: number; otherName: string; other: number; benefit: number; reason?: "edit" | "other" | "revert" };
 
 export async function changeWired(req: ChangeRequest): Promise<{ ok: true; sale: WiredSale; message: string } | { ok: false; message: string; conflict?: boolean }> {
   const r = await post("/api/wired/change", req);
@@ -68,6 +69,30 @@ export async function fetchWiredHistory(id: string): Promise<{ ok: true; history
   const list = Array.isArray(r.history) ? r.history.map(parseWiredHistory) : null;
   if (!list || list.some((h) => !h)) return { ok: false, message: "이력 응답 형식이 올바르지 않습니다." };
   return { ok: true, history: list as WiredHistoryEntry[] };
+}
+
+export type SpotRequest =
+  | { op: "spotAdd"; batchId: string; spotNo: string; amount: number; targets: string[] }
+  | { op: "spotCancel"; entryIds: string[] }
+  | { op: "spotCancel"; batchId: string };
+
+export async function changeWiredSpot(req: SpotRequest): Promise<
+  | { ok: true; sales: WiredSale[]; message: string; added: number; cancelled: number; skipped: { id: string; reason: string }[]; duplicate: boolean }
+  | { ok: false; message: string }
+> {
+  const r = await post("/api/wired/spot", req);
+  if (!r.ok) return { ok: false, message: r.message };
+  const sales = Array.isArray(r.sales) ? r.sales.map(parseWiredSale) : null;
+  if (!sales || sales.some((s) => !s)) return { ok: false, message: "충청정책 응답을 확인하지 못했습니다. 새로고침해 확인해 주세요." };
+  const skipped = Array.isArray(r.skipped) ? (r.skipped as { id: string; reason: string }[]) : [];
+  return {
+    ok: true, sales: sales as WiredSale[], message: r.message,
+    added: typeof r.added === "number" ? r.added : 0, cancelled: typeof r.cancelled === "number" ? r.cancelled : 0, skipped, duplicate: r.duplicate === true,
+  };
+}
+
+export function newBatchId(): string {
+  return `wb-${newRequestId().slice(4)}`;
 }
 
 export function newRequestId(): string {

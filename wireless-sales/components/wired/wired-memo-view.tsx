@@ -6,7 +6,7 @@ import { applyFilter } from "@/lib/wired/calc";
 import { MEMO_STATUSES, type MemoStatus, type WiredSale } from "@/lib/wired/types";
 import { EmptyBox, FilterChips } from "@/components/work-ui";
 import { putWiredSale } from "@/components/wired/use-wired-sales";
-import { MemoBadge, OpenBadge, PeriodFilter, ProductBadges, SaleDetailDialog, WiredGate, lineText, usePeriod } from "@/components/wired/wired-common";
+import { MemoBadge, OpenBadge, PeriodFilter, ProductBadges, SaleDetailDialog, SaleTypeBadge, WiredGate, lineText, usePeriod } from "@/components/wired/wired-common";
 
 /*
  * 유선 점장관리: 카톡 보고의 '점장관리'에 내용이 있는 판매만 자동으로 모아 보여 준다 (원문 그대로).
@@ -67,6 +67,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
             <li key={s.id} aria-label={`${s.customer} 점장관리`} className={`rounded-xl border bg-white p-4 ${s.memoStatus === "미확인" ? "border-amber-300" : "border-line"}`}>
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <MemoBadge status={s.memoStatus} />
+                <SaleTypeBadge type={s.saleType} />
                 <b>{s.customer}</b>
                 <span className="tabular-nums text-ink-sub">{lineText(s.line)}</span>
                 <span className="text-ink-sub">{s.seller}</span>

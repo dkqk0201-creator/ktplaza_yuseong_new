@@ -22,9 +22,13 @@ type Cell = { v: unknown; fmt: string };
 export class FakeWiredSheet {
   rows: Cell[][] = [];
   frozen = 0;
+  /** 구글시트 새 시트 = 26칸. 쓰기는 칸을 늘리고(실제 동작), 읽기는 칸 밖이면 오류 (코드가 칸 밖을 읽지 않는지 시험) */
+  maxCols = 26;
   constructor(public name: string) {}
   getName() { return this.name; }
   getMaxRows() { return 1000; }
+  getMaxColumns() { return this.maxCols; }
+  insertColumnsAfter(after: number, n: number) { if (after !== this.maxCols) throw new Error("테스트: 맨 끝에만 칸 추가"); this.maxCols += n; }
   getLastRow() {
     for (let r = this.rows.length; r >= 1; r--) if ((this.rows[r - 1] ?? []).some((c) => c && c.v !== "" && c.v !== null && c.v !== undefined)) return r;
     return 0;
@@ -52,10 +56,10 @@ export class FakeWiredSheet {
       cell.v = v;
     };
     return {
-      getValues: () => { const out: unknown[][] = []; for (let i = 0; i < nr; i++) { const row: unknown[] = []; for (let j = 0; j < nc; j++) row.push(sheet.cell(r + i, c + j).v); out.push(row); } return out; },
+      getValues: () => { if (c + nc - 1 > sheet.maxCols) throw new Error(`범위가 시트 칸 수(${sheet.maxCols})를 벗어남`); const out: unknown[][] = []; for (let i = 0; i < nr; i++) { const row: unknown[] = []; for (let j = 0; j < nc; j++) row.push(sheet.cell(r + i, c + j).v); out.push(row); } return out; },
       getValue: () => sheet.cell(r, c).v,
-      setValues: (vals: unknown[][]) => { if (vals.length !== nr || vals.some((x) => x.length !== nc)) throw new Error("setValues 크기가 범위와 다름"); each((cell, i, j) => write(cell, vals[i][j])); },
-      setValue: (v: unknown) => { each((cell) => write(cell, v)); },
+      setValues: (vals: unknown[][]) => { if (vals.length !== nr || vals.some((x) => x.length !== nc)) throw new Error("setValues 크기가 범위와 다름"); sheet.maxCols = Math.max(sheet.maxCols, c + nc - 1); each((cell, i, j) => write(cell, vals[i][j])); },
+      setValue: (v: unknown) => { sheet.maxCols = Math.max(sheet.maxCols, c + nc - 1); each((cell) => write(cell, v)); },
       setNumberFormat: (f: string) => { each((cell) => { cell.fmt = f; }); },
     };
   }
@@ -70,10 +74,14 @@ export class FakeWiredSpreadsheet {
   insertSheet(n: string) { if (this.sheets.has(n)) throw new Error("이미 있는 시트"); const s = new FakeWiredSheet(n); this.sheets.set(n, s); return s; }
   getSheets() { return [...this.sheets.values()]; }
   /** 원장 시트의 데이터 행 (제목 제외) 원값 */
-  ledger(): unknown[][] {
-    const s = this.sheets.get("유선판매원장");
+  ledger(name = "유선판매원장"): unknown[][] {
+    const s = this.sheets.get(name);
     if (!s) return [];
     return s.rows.slice(1).filter((r) => r.some((c) => c.v !== "")).map((r) => r.map((c) => c.v));
+  }
+  /** 시트 제목 → 칸 번호 */
+  col(name: string, header: string): number {
+    return (this.sheets.get(name)?.rows[0] ?? []).map((c) => c.v).indexOf(header);
   }
 }
 

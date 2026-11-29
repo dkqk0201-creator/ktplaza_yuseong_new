@@ -6,15 +6,19 @@ import { changeWired, fetchWiredHistory } from "@/lib/wired/api";
 import {
   OPEN_STATE_LABEL,
   isOverdue,
+  isPartlyOpened,
   daysBetween,
+  lineLabel,
   monthRange,
   openState,
   saleBudget,
+  spotTotal,
+  unitsOf,
   type OpenState,
   type WiredFilter,
 } from "@/lib/wired/calc";
 import { splitPlans, parseWiredAmount } from "@/lib/wired/report";
-import type { MemoStatus, WiredHistoryEntry, WiredSale } from "@/lib/wired/types";
+import { SALE_TYPES, WIRED_PRODUCTS, joinPolicyNames, splitPolicyNames, type MemoStatus, type SaleType, type WiredHistoryEntry, type WiredProduct, type WiredSale } from "@/lib/wired/types";
 import { putWiredSale, useWiredSales } from "@/components/wired/use-wired-sales";
 
 /* 유선 화면 공통 부품 */
@@ -24,6 +28,8 @@ export const signedWon = (n: number) => (n > 0 ? `+${formatNumber(n)}원` : n < 
 /** 접속번호: 휴대폰 형식이면 하이픈, 아니면 글자 그대로 (앞자리 0 보존) */
 export const lineText = (line: string) => (/^\d{10,11}$/.test(line) ? formatCtn(line) : line);
 export const md = (d: string) => (d ? `${d.slice(5, 7)}.${d.slice(8, 10)}` : "-");
+/** 예정일이 오늘보다 지난 날 수 (지나지 않았으면 0) */
+export const daysLate = (scheduledAt: string, today: string) => (scheduledAt < today ? daysBetween(scheduledAt, today) : 0);
 
 /** 유선 판매를 불러온 뒤 화면을 그린다 (불러오기 실패 시 0건으로 보이지 않게) */
 export function WiredGate({ children }: { children: (sales: WiredSale[], reload: () => void) => ReactNode }) {
@@ -72,7 +78,52 @@ export function ProductBadges({ products }: { products: readonly string[] }) {
   );
 }
 
+/** 판매구분 표시 (구분 없는 1차 등록은 "이전 등록") */
+export function SaleTypeBadge({ type }: { type: SaleType | "" }) {
+  const tone = type === "순신규" ? "bg-sky-50 text-sky-800 ring-sky-200" : type === "약정갱신" ? "bg-violet-50 text-violet-800 ring-violet-200" : "bg-zinc-100 text-ink-muted ring-zinc-200";
+  return <span className={`inline-flex rounded-md px-1.5 py-0.5 text-[11px] font-bold whitespace-nowrap ring-1 ring-inset ${tone}`}>{type || "이전 등록"}</span>;
+}
+
+/** 상품별 판매 (번호·상품) — "순신규 No.3 인터넷" */
+export function UnitList({ sale, showPlan = false }: { sale: WiredSale; showPlan?: boolean }) {
+  const units = unitsOf(sale);
+  if (units.length > 0 && !units[0].line) return <ProductBadges products={sale.products} />;
+  return (
+    <ul className="space-y-0.5">
+      {units.map((u) => (
+        <li key={u.key} className="flex flex-wrap items-center gap-1 text-xs whitespace-nowrap">
+          <span className="font-semibold tabular-nums text-ink-sub">No.{u.line!.no}</span>
+          <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] font-semibold text-ink-sub">{u.product}</span>
+          {u.opened && <span className="text-[10px] font-bold text-emerald-700">✓개통</span>}
+          {showPlan && u.plan && <span className="max-w-[10rem] truncate text-ink-muted" title={u.plan}>{u.plan}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** 그외 정책명 (여러 개) — 없는데 금액이 있으면 "정책명 확인 필요" */
+export function PolicyNames({ sale }: { sale: Pick<WiredSale, "otherName" | "other"> }) {
+  const names = splitPolicyNames(sale.otherName);
+  if (names.length === 0) return sale.other > 0 ? <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">정책명 확인 필요</span> : null;
+  return (
+    <span className="inline-flex flex-wrap gap-1">
+      {names.map((n) => (
+        <span key={n} className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 ring-1 ring-emerald-200">{n}</span>
+      ))}
+    </span>
+  );
+}
+
 export function OpenBadge({ sale, today }: { sale: WiredSale; today: string }) {
+  if (isPartlyOpened(sale)) {
+    const done = sale.lines.filter((l) => l.opened).length;
+    return (
+      <span className="inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-amber-800 ring-1 ring-amber-300 ring-inset">
+        일부 개통 {done}/{sale.lines.length}
+      </span>
+    );
+  }
   const st: OpenState = openState(sale, today);
   const overdue = isOverdue(sale, today);
   const tone =
@@ -100,12 +151,15 @@ export function usePeriod(today: string, initial: PeriodMode = "month") {
   const [from, setFrom] = useState(`${today.slice(0, 7)}-01`);
   const [to, setTo] = useState(today);
   const [seller, setSeller] = useState("");
+  const [saleType, setSaleType] = useState<SaleType | "미지정" | "">("");
+  const [product, setProduct] = useState<WiredProduct | "">("");
   const filter: WiredFilter = useMemo(() => {
-    if (mode === "all") return { from: "", to: "", seller };
-    if (mode === "month") return { ...monthRange(month), seller };
-    return { from, to, seller };
-  }, [mode, month, from, to, seller]);
-  return { mode, setMode, month, setMonth, from, setFrom, to, setTo, seller, setSeller, filter };
+    const extra = { seller, saleType, product };
+    if (mode === "all") return { from: "", to: "", ...extra };
+    if (mode === "month") return { ...monthRange(month), ...extra };
+    return { from, to, ...extra };
+  }, [mode, month, from, to, seller, saleType, product]);
+  return { mode, setMode, month, setMonth, from, setFrom, to, setTo, seller, setSeller, saleType, setSaleType, product, setProduct, filter };
 }
 
 export function PeriodFilter({
@@ -156,6 +210,23 @@ export function PeriodFilter({
           </option>
         ))}
       </select>
+      <select aria-label="판매구분 선택" value={p.saleType} onChange={(e) => p.setSaleType(e.target.value as SaleType | "미지정" | "")} className={field}>
+        <option value="">순신규·약정갱신 전체</option>
+        {SALE_TYPES.map((t) => (
+          <option key={t} value={t}>
+            {t}
+          </option>
+        ))}
+        {sales.some((s) => s.saleType === "") && <option value="미지정">이전 등록 (구분 없음)</option>}
+      </select>
+      <select aria-label="상품 선택" value={p.product} onChange={(e) => p.setProduct(e.target.value as WiredProduct | "")} className={field}>
+        <option value="">상품 전체</option>
+        {WIRED_PRODUCTS.map((x) => (
+          <option key={x} value={x}>
+            {x} 포함
+          </option>
+        ))}
+      </select>
     </div>
   );
 }
@@ -180,6 +251,7 @@ export function SaleDetailDialog({ sale, today, onClose }: { sale: WiredSale; to
   }, [sale.id, seq, sale.version]);
   const b = saleBudget(sale);
   const plans = splitPlans(sale.plan, sale.products);
+  const units = unitsOf(sale);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -202,13 +274,40 @@ export function SaleDetailDialog({ sale, today, onClose }: { sale: WiredSale; to
           </button>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
+          <SaleTypeBadge type={sale.saleType} />
           <ProductBadges products={sale.products} />
           <OpenBadge sale={sale} today={today} />
           {sale.memo.trim() && <MemoBadge status={sale.memoStatus} />}
           {sale.dongpan && <span className="rounded bg-violet-50 px-1.5 py-0.5 text-xs font-semibold text-violet-800 ring-1 ring-violet-200">동판 {sale.dongpan}</span>}
         </div>
+        {units[0]?.line && (
+          <section aria-label="상품별 판매" className="mt-4 overflow-x-auto rounded-xl border border-line">
+            <p className="border-b border-line px-3 py-2 text-sm font-bold text-ink">
+              상품별 판매 {units.length}건 <span className="text-xs font-normal text-ink-muted">(고객 접수 1건 · 예산은 접수 단위로 한 번만)</span>
+            </p>
+            <table className="w-full text-sm">
+              <thead className="bg-zinc-50 text-xs text-ink-sub">
+                <tr>
+                  {["판매번호", "상품", "요금제", "개통"].map((h) => (
+                    <th key={h} scope="col" className="px-3 py-1.5 text-left font-semibold">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {units.map((u) => (
+                  <tr key={u.key}>
+                    <td className="px-3 py-1.5 whitespace-nowrap font-semibold tabular-nums">{lineLabel(u.line)} <span className="text-[10px] font-normal text-ink-muted">({u.line!.month})</span></td>
+                    <td className="px-3 py-1.5">{u.product}</td>
+                    <td className="px-3 py-1.5">{u.plan || <span className="text-ink-muted">미입력</span>}</td>
+                    <td className="px-3 py-1.5 text-xs whitespace-nowrap">{u.opened ? <span className="font-bold text-emerald-700">완료 {u.line!.openedAt.slice(5, 16)}</span> : <span className="text-ink-sub">미완료</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
         <dl className="mt-4 grid grid-cols-[7rem_1fr] gap-x-3 gap-y-1.5 text-sm">
-          <dt className="text-ink-sub">요금제</dt>
+          <dt className="text-ink-sub">요금제 원문</dt>
           <dd>
             {plans.length === 0 ? (
               <span className="text-ink-muted">미입력</span>
@@ -234,27 +333,41 @@ export function SaleDetailDialog({ sale, today, onClose }: { sale: WiredSale; to
           <table className="w-full text-sm tabular-nums">
             <tbody className="divide-y divide-line">
               <tr><td className="px-3 py-1.5">확보금액(KOS제외)</td><td className="px-3 py-1.5 text-right text-emerald-700">+{won(b.kos)}</td></tr>
-              <tr><td className="px-3 py-1.5">그외(스팟제외){sale.otherName && <span className="ml-1 text-xs text-ink-muted">[{sale.otherName}]</span>}</td><td className="px-3 py-1.5 text-right text-emerald-700">+{won(b.other)}</td></tr>
-              <tr><td className="px-3 py-1.5">충청정책(스팟){sale.spotNo && <span className="ml-1 text-xs text-ink-muted">[{sale.spotNo}]</span>}</td><td className="px-3 py-1.5 text-right text-emerald-700">+{won(b.spot)}</td></tr>
+              <tr><td className="px-3 py-1.5">그외(스팟제외) 총금액 <PolicyNames sale={sale} /></td><td className="px-3 py-1.5 text-right text-emerald-700">+{won(b.other)}</td></tr>
+              <tr>
+                <td className="px-3 py-1.5">
+                  충청정책(스팟)
+                  {sale.spot > 0 && <span className="ml-1 text-xs text-ink-muted">[보고 {sale.spotNo || "번호 없음"} {won(sale.spot)}]</span>}
+                  {sale.spotEntries.map((e) => (
+                    <span key={e.id} className="ml-1 text-xs text-ink-muted">[{e.spotNo} {won(e.amount)}]</span>
+                  ))}
+                </td>
+                <td className="px-3 py-1.5 text-right text-emerald-700">+{won(b.spot)}</td>
+              </tr>
               <tr className="bg-zinc-50 font-semibold"><td className="px-3 py-1.5">확보 합계</td><td className="px-3 py-1.5 text-right">{won(b.secured)}</td></tr>
               <tr><td className="px-3 py-1.5">고객혜택</td><td className="px-3 py-1.5 text-right text-rose-600">−{won(b.benefit)}</td></tr>
               <tr className="bg-brand-soft/40 font-bold"><td className="px-3 py-1.5">유선 잔여예산 (이 판매)</td><td className="px-3 py-1.5 text-right">{signedWon(b.remaining)}</td></tr>
             </tbody>
           </table>
-          <p className="px-3 py-1.5 text-[11px] text-ink-muted">{sale.opened ? "개통 완료 → 확정예산" : "개통 미완료 → 예정예산"} · 고객혜택번호·동판은 계산에 넣지 않음</p>
+          <p className="px-3 py-1.5 text-[11px] text-ink-muted">
+            {sale.opened ? "모든 상품 개통 완료 → 확정예산" : isPartlyOpened(sale) ? "일부 상품만 개통 → 아직 예정예산 (상품별 금액 배분 정보가 없어 나누지 않음)" : "개통 미완료 → 예정예산"} · 상품이 여러 개여도 이 금액은 한 번만 · 충청정책은 충청정책 관리에서 등록
+          </p>
         </section>
 
         <BudgetEditor sale={sale} onSaved={() => setSeq((n) => n + 1)} />
 
         <section aria-label="변경 이력" className="mt-4">
-          <p className="text-sm font-bold text-ink">변경 이력 (개통·예정일·점장관리·예산)</p>
+          <p className="text-sm font-bold text-ink">변경 이력 (개통·예정일·점장관리·예산·충청)</p>
           {historyError && <p className="mt-1 text-xs text-rose-600">이력을 불러오지 못했습니다: {historyError}</p>}
           {history && history.length === 0 && <p className="mt-1 text-xs text-ink-muted">아직 변경 이력이 없습니다.</p>}
           {history && history.length > 0 && (
             <ul className="mt-1 divide-y divide-line text-xs">
               {history.map((h, i) => (
                 <li key={i} className="py-1.5">
-                  <span className="tabular-nums text-ink-sub">{h.at}</span> · <span className="font-semibold">{h.action}</span> · {h.before || "-"} → {h.after || "-"} <span className="text-ink-muted">({h.by})</span>
+                  <span className="tabular-nums text-ink-sub">{h.at}</span> · <span className="font-semibold">{h.action}</span> · {budgetLogText(h.before) || "-"} → {budgetLogText(h.after) || "-"} <span className="text-ink-muted">({h.by})</span>
+                  {h.kind === "예산" && i === lastBudgetIndex(history) && parseBudgetLog(h.before) && (
+                    <RevertButton sale={sale} entry={h} onDone={() => setSeq((n) => n + 1)} />
+                  )}
                 </li>
               ))}
             </ul>
@@ -265,39 +378,104 @@ export function SaleDetailDialog({ sale, today, onClose }: { sale: WiredSale; to
   );
 }
 
-/** 예산 4항목 수정: 수정 전후 비교 → 변경 확인 → 저장 (이력: 유선예산수정이력) */
-export function BudgetEditor({ sale, onSaved }: { sale: WiredSale; onSaved?: () => void }) {
-  const [open, setOpen] = useState(false);
-  const [f, setF] = useState({ kos: String(sale.kos), otherName: sale.otherName, other: String(sale.other), spotNo: sale.spotNo, spot: String(sale.spot), benefit: String(sale.benefit) });
+/* ── 예산 이력 (변경 전/후 값이 JSON 으로 남음 — 1차 이력은 글자 그대로) ── */
+export interface BudgetSnapshot {
+  kos: number;
+  otherName: string;
+  other: number;
+  benefit: number;
+}
+
+export function parseBudgetLog(text: string): BudgetSnapshot | null {
+  if (!text.startsWith("{")) return null;
+  try {
+    const o = JSON.parse(text) as Record<string, unknown>;
+    const n = (v: unknown) => typeof v === "number" && Number.isInteger(v) && v >= 0;
+    if (!n(o.kos) || !n(o.other) || !n(o.benefit) || typeof o.otherName !== "string") return null;
+    return { kos: o.kos as number, otherName: o.otherName, other: o.other as number, benefit: o.benefit as number };
+  } catch {
+    return null;
+  }
+}
+
+/** 이력 칸 글자 → 읽기 쉬운 글자 */
+export function budgetLogText(text: string): string {
+  const b = parseBudgetLog(text);
+  if (!b) return text;
+  return `확보 ${won(b.kos)} · 그외 ${b.otherName ? `[${b.otherName}] ` : ""}${won(b.other)} · 고객혜택 ${won(b.benefit)}`;
+}
+
+function lastBudgetIndex(h: WiredHistoryEntry[]): number {
+  for (let i = h.length - 1; i >= 0; i--) if (h[i].kind === "예산") return i;
+  return -1;
+}
+
+/** 마지막 예산 수정을 되돌리기 (변경 전 값으로 다시 저장 — 되돌리기도 이력에 남음) */
+function RevertButton({ sale, entry, onDone }: { sale: WiredSale; entry: WiredHistoryEntry; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  useEffect(() => {
-    setF({ kos: String(sale.kos), otherName: sale.otherName, other: String(sale.other), spotNo: sale.spotNo, spot: String(sale.spot), benefit: String(sale.benefit) });
-  }, [sale.version, sale.kos, sale.otherName, sale.other, sale.spotNo, sale.spot, sale.benefit]);
-  const nums = { kos: parseWiredAmount(f.kos), other: parseWiredAmount(f.other), spot: parseWiredAmount(f.spot), benefit: parseWiredAmount(f.benefit) };
-  const bad = Object.entries(nums).filter(([, v]) => v === null).map(([k]) => k);
-  const next = bad.length ? null : { kos: nums.kos!, otherName: f.otherName.trim(), other: nums.other!, spotNo: f.spotNo.trim(), spot: nums.spot!, benefit: nums.benefit! };
-  const before = saleBudget(sale);
-  const after = next ? next.kos + next.other + next.spot - next.benefit : null;
-  const changed = !!next && (next.kos !== sale.kos || next.otherName !== sale.otherName || next.other !== sale.other || next.spotNo !== sale.spotNo || next.spot !== sale.spot || next.benefit !== sale.benefit);
-  const nameMissing = !!next && next.other > 0 && !next.otherName;
-  async function save() {
-    if (!next || !changed || nameMissing || busy) return;
+  const [msg, setMsg] = useState<string | null>(null);
+  const prev = parseBudgetLog(entry.before)!;
+  async function revert() {
+    if (busy) return;
     const lines = [
-      `확보금액(KOS제외) ${won(sale.kos)} → ${won(next.kos)}`,
-      `그외(스팟제외) ${sale.otherName || "-"} ${won(sale.other)} → ${next.otherName || "-"} ${won(next.other)}`,
-      `충청정책(스팟) ${sale.spotNo || "-"} ${won(sale.spot)} → ${next.spotNo || "-"} ${won(next.spot)}`,
-      `고객혜택 ${won(sale.benefit)} → ${won(next.benefit)}`,
-      `이 판매 잔여예산 ${signedWon(before.remaining)} → ${signedWon(after!)}`,
+      `확보금액(KOS제외) ${won(sale.kos)} → ${won(prev.kos)}`,
+      `그외 ${sale.otherName || "-"} ${won(sale.other)} → ${prev.otherName || "-"} ${won(prev.other)}`,
+      `고객혜택 ${won(sale.benefit)} → ${won(prev.benefit)}`,
     ];
-    if (!window.confirm(`유선 예산을 수정할까요?\n\n${lines.join("\n")}\n\n수정 전 금액은 유선예산수정이력에 남습니다. 무선예산에는 영향이 없습니다.`)) return;
+    if (!window.confirm(`${entry.at} 수정 전 값으로 되돌릴까요?\n\n${lines.join("\n")}\n\n되돌리기도 이력에 남습니다.`)) return;
     setBusy(true);
-    const r = await changeWired({ op: "budget", id: sale.id, version: sale.version, ...next });
+    const r = await changeWired({ op: "budget", id: sale.id, version: sale.version, ...prev, reason: "revert" });
     setBusy(false);
     if (r.ok) {
       putWiredSale(r.sale);
-      setMsg({ ok: true, text: "예산을 수정했습니다." });
-      setOpen(false);
+      onDone();
+    } else setMsg(r.message);
+  }
+  return (
+    <>
+      <button type="button" disabled={busy} onClick={() => void revert()} className="ml-2 rounded border border-line px-2 py-0.5 text-[11px] font-semibold text-ink-sub hover:border-brand/50">
+        {busy ? "되돌리는 중…" : "이 수정 되돌리기"}
+      </button>
+      {msg && <span className="ml-1 text-[11px] font-semibold text-rose-600">{msg}</span>}
+    </>
+  );
+}
+
+/** 예산 수정 (확보·그외 총금액·그외 정책명 여러 개·고객혜택): 수정 전후 비교 → 변경 확인 → 저장 (이력: 유선예산수정이력) */
+export function BudgetEditor({ sale, onSaved, reason = "edit", startOpen = false }: { sale: WiredSale; onSaved?: () => void; reason?: "edit" | "other"; startOpen?: boolean }) {
+  const [open, setOpen] = useState(startOpen);
+  const init = () => ({ kos: String(sale.kos), otherName: sale.otherName, other: String(sale.other), benefit: String(sale.benefit) });
+  const [f, setF] = useState(init);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    setF({ kos: String(sale.kos), otherName: sale.otherName, other: String(sale.other), benefit: String(sale.benefit) });
+  }, [sale.version, sale.kos, sale.otherName, sale.other, sale.benefit]);
+  const nums = { kos: parseWiredAmount(f.kos), other: parseWiredAmount(f.other), benefit: parseWiredAmount(f.benefit) };
+  const bad = Object.entries(nums).filter(([, v]) => v === null).map(([k]) => k);
+  const names = joinPolicyNames(splitPolicyNames(f.otherName));
+  const next = bad.length ? null : { kos: nums.kos!, otherName: names, other: nums.other!, benefit: nums.benefit! };
+  const before = saleBudget(sale);
+  const spot = spotTotal(sale);
+  const after = next ? next.kos + next.other + spot - next.benefit : null;
+  const changed = !!next && (next.kos !== sale.kos || next.otherName !== sale.otherName || next.other !== sale.other || next.benefit !== sale.benefit);
+  async function save() {
+    if (!next || !changed || busy) return;
+    const lines = [
+      `확보금액(KOS제외) ${won(sale.kos)} → ${won(next.kos)}`,
+      `그외 정책명 ${sale.otherName || "-"} → ${next.otherName || "-"}`,
+      `그외 총금액 ${won(sale.other)} → ${won(next.other)}`,
+      `고객혜택 ${won(sale.benefit)} → ${won(next.benefit)}`,
+      `이 판매 잔여예산 ${signedWon(before.remaining)} → ${signedWon(after!)}`,
+    ];
+    if (!window.confirm(`유선 예산을 수정할까요?\n\n${lines.join("\n")}\n\n수정 전 값은 이력에 남고 되돌릴 수 있습니다. 무선예산에는 영향이 없습니다.`)) return;
+    setBusy(true);
+    const r = await changeWired({ op: "budget", id: sale.id, version: sale.version, ...next, reason });
+    setBusy(false);
+    if (r.ok) {
+      putWiredSale(r.sale);
+      setMsg({ ok: true, text: "저장했습니다." });
+      setOpen(startOpen);
       onSaved?.();
     } else setMsg({ ok: false, text: r.message });
   }
@@ -306,36 +484,36 @@ export function BudgetEditor({ sale, onSaved }: { sale: WiredSale; onSaved?: () 
     <section aria-label="예산 수정" className="mt-3">
       {!open ? (
         <button type="button" onClick={() => { setOpen(true); setMsg(null); }} className="rounded-lg border border-line px-3 py-1.5 text-sm font-semibold text-ink hover:border-brand/50">
-          예산 4항목 수정
+          예산·그외 정책 수정
         </button>
       ) : (
         <div className="rounded-xl border border-brand/30 bg-brand-soft/20 p-3">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <label className="text-xs font-semibold text-ink-sub">확보금액(KOS제외)<input aria-label="확보금액(KOS제외)" className={input} value={f.kos} onChange={(e) => setF({ ...f, kos: e.target.value })} /></label>
-            <label className="text-xs font-semibold text-ink-sub">그외 정책명<input aria-label="그외 정책명" className={input} value={f.otherName} onChange={(e) => setF({ ...f, otherName: e.target.value })} /></label>
-            <label className="text-xs font-semibold text-ink-sub">그외 금액<input aria-label="그외 금액" className={input} value={f.other} onChange={(e) => setF({ ...f, other: e.target.value })} /></label>
-            <label className="text-xs font-semibold text-ink-sub">충청 번호<input aria-label="충청 번호" className={input} value={f.spotNo} onChange={(e) => setF({ ...f, spotNo: e.target.value })} /></label>
-            <label className="text-xs font-semibold text-ink-sub">충청 금액<input aria-label="충청 금액" className={input} value={f.spot} onChange={(e) => setF({ ...f, spot: e.target.value })} /></label>
+            <label className="text-xs font-semibold text-ink-sub">그외 총금액<input aria-label="그외 금액" className={input} value={f.other} onChange={(e) => setF({ ...f, other: e.target.value })} /></label>
+            <label className="col-span-2 text-xs font-semibold text-ink-sub">그외 정책명 (여러 개는 쉼표로)<input aria-label="그외 정책명" className={input} value={f.otherName} onChange={(e) => setF({ ...f, otherName: e.target.value })} placeholder="정책A, 정책B" /></label>
             <label className="text-xs font-semibold text-ink-sub">고객혜택 (−)<input aria-label="고객혜택" className={input} value={f.benefit} onChange={(e) => setF({ ...f, benefit: e.target.value })} /></label>
           </div>
           <p className="mt-2 text-xs">
             {bad.length > 0 ? (
               <span className="font-semibold text-rose-600">금액을 읽지 못한 칸이 있습니다 (예: 100000 · 10만).</span>
-            ) : nameMissing ? (
-              <span className="font-semibold text-rose-600">그외 금액이 있으면 정책명이 필요합니다.</span>
             ) : (
               <span className="text-ink-sub">
                 이 판매 잔여예산 {signedWon(before.remaining)} → <b>{signedWon(after!)}</b> ({signedWon(after! - before.remaining)})
+                {next && next.other > 0 && !next.otherName && <b className="ml-2 text-amber-700">정책명 확인 필요 (비워 둔 채 저장할 수 있음)</b>}
+                {next && splitPolicyNames(next.otherName).length > 1 && <span className="ml-2">정책명 {splitPolicyNames(next.otherName).length}개 · 금액은 총액 한 번만</span>}
               </span>
             )}
           </p>
           <div className="mt-2 flex gap-2">
-            <button type="button" disabled={!changed || nameMissing || busy} onClick={() => void save()} className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50">
-              {busy ? "저장 중…" : changed ? "변경 확인 후 저장" : "바뀐 금액 없음"}
+            <button type="button" disabled={!changed || busy} onClick={() => void save()} className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50">
+              {busy ? "저장 중…" : changed ? "변경 확인 후 저장" : "바뀐 값 없음"}
             </button>
-            <button type="button" onClick={() => setOpen(false)} className="rounded-lg border border-line px-3 py-1.5 text-sm font-semibold text-ink-sub">
-              취소
-            </button>
+            {!startOpen && (
+              <button type="button" onClick={() => setOpen(false)} className="rounded-lg border border-line px-3 py-1.5 text-sm font-semibold text-ink-sub">
+                취소
+              </button>
+            )}
           </div>
         </div>
       )}

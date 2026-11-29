@@ -91,15 +91,39 @@ export async function createWiredSale(requestId: string, sale: WiredSaleInput): 
 
 export type WiredChange =
   | { op: "open"; id: string; version: number; done: boolean }
+  | { op: "lineOpen"; id: string; lineId: string; version: number; done: boolean }
   | { op: "schedule"; id: string; version: number; date: string }
   | { op: "memo"; id: string; version: number; status: MemoStatus }
-  | { op: "budget"; id: string; version: number; kos: number; otherName: string; other: number; spotNo: string; spot: number; benefit: number };
+  | { op: "budget"; id: string; version: number; kos: number; otherName: string; other: number; benefit: number; reason: "edit" | "other" | "revert" };
 
 export async function changeWiredSale(change: WiredChange): Promise<WiredSale> {
-  const data = await postWired({ ...change, by: "관리자" }, "유선 판매 변경을 거부했습니다.");
+  // lineOpen 은 상품 행 ID·버전으로 보낸다 (id = 화면이 기대하는 접수 ID, 응답 확인용)
+  const payload = change.op === "lineOpen" ? { op: "lineOpen", lineId: change.lineId, version: change.version, done: change.done } : change;
+  const data = await postWired({ ...payload, by: "관리자" }, "유선 판매 변경을 거부했습니다.");
   const sale = saleOf(data.sale);
   if (sale.id !== change.id) throw new AppsScriptError("bad_response", "다른 판매의 응답이 왔습니다. 새로고침해 확인해 주세요.");
   return sale;
+}
+
+export type WiredSpotRequest =
+  | { op: "spotAdd"; batchId: string; spotNo: string; amount: number; targets: string[] }
+  | { op: "spotCancel"; entryIds: string[] }
+  | { op: "spotCancel"; batchId: string };
+
+export async function changeWiredSpot(req: WiredSpotRequest): Promise<{ sales: WiredSale[]; message: string; added: number; cancelled: number; skipped: { id: string; reason: string }[]; duplicate: boolean }> {
+  const data = await postWired({ ...req, by: "관리자" }, "충청정책 처리를 거부했습니다.");
+  if (!Array.isArray(data.sales)) throw new AppsScriptError("bad_response", "충청정책 응답 형식이 올바르지 않습니다.");
+  const skipped = Array.isArray(data.skipped)
+    ? (data.skipped as Record<string, unknown>[]).map((x) => ({ id: String(x.id ?? ""), reason: String(x.reason ?? "").slice(0, 80) }))
+    : [];
+  return {
+    sales: data.sales.map(saleOf),
+    message: shortText(data.message),
+    added: typeof data.added === "number" ? data.added : 0,
+    cancelled: typeof data.cancelled === "number" ? data.cancelled : 0,
+    skipped,
+    duplicate: data.duplicate === true,
+  };
 }
 
 export async function wiredHistory(id: string): Promise<WiredHistoryEntry[]> {

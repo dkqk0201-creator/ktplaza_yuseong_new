@@ -4,15 +4,17 @@ import { useState, type ReactNode } from "react";
 import { copyText } from "@/components/copy-text";
 import { newRequestId, registerWiredSales } from "@/lib/wired/api";
 import { findLikelyDuplicate } from "@/lib/wired/calc";
-import { WIRED_REPORT_TEMPLATE, parseWiredReports, splitPlans, type WiredReport } from "@/lib/wired/report";
-import { wiredInputError, type WiredSale } from "@/lib/wired/types";
+import { WIRED_REPORT_TEMPLATE, parseWiredReports, type WiredReport } from "@/lib/wired/report";
+import { SALE_TYPES, isSaleType, splitPolicyNames, wiredInputError, type SaleType, type WiredSale } from "@/lib/wired/types";
 import { loadWiredSales, putWiredSale, useWiredSales } from "@/components/wired/use-wired-sales";
-import { ProductBadges, lineText, signedWon, won } from "@/components/wired/wired-common";
+import { PolicyNames, SaleTypeBadge, lineText, signedWon, won } from "@/components/wired/wired-common";
 
 /*
  * 유선 간편등록: 직원 카톡 유선 판매보고를 붙여넣기 → 분석(저장 안 함) → 미리보기 확인 → 선택한 건만 등록.
  * 카드마다 요청 ID 를 분석할 때 정해 두고 다시 눌러도 같은 ID 로 보낸다 → 두 번 눌러도 1건만 저장.
- * 저장소: 유선 전용 장표(유선판매원장)만. 무선장표·무선 예산에는 쓰지 않는다.
+ * 저장소: 유선 전용 장표(유선판매원장 + 유선상품판매)만. 무선장표·무선 예산에는 쓰지 않는다.
+ * 2차: 판매구분(순신규/약정갱신)을 못 읽으면 임의로 정하지 않고 카드에서 고르게 한다.
+ *      상품마다 판매번호는 등록할 때 장표에서 매긴다 (판매구분·월별 따로) — 미리보기에는 "등록 때 부여".
  */
 
 interface Card {
@@ -20,7 +22,9 @@ interface Card {
   requestId: string;
   include: boolean;
   seller: string;
-  result?: { ok: boolean; message: string; duplicate?: boolean };
+  /** 판매구분 ("" = 아직 안 고름) */
+  saleType: SaleType | "";
+  result?: { ok: boolean; message: string; duplicate?: boolean; sale?: WiredSale };
 }
 
 export function WiredQuick({ today, staffNames }: { today: string; staffNames: string[] }) {
@@ -40,6 +44,7 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
         requestId: newRequestId(),
         include: r.errors.length === 0 && !findLikelyDuplicate(sales ?? [], r.fields.line, r.fields.receivedAt, r.fields.products),
         seller: r.sellerUnknown ? "" : r.fields.seller,
+        saleType: r.saleTypeUnknown ? "" : r.fields.saleType,
       })),
     );
     setNotice(null);
@@ -47,9 +52,10 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
 
   /** 판매자 선택을 반영한 최종 값과 오류 */
   const finalOf = (c: Card) => {
-    const fields = { ...c.report.fields, seller: c.seller };
-    const errors = c.report.errors.filter((e) => !(c.report.sellerUnknown && e.startsWith("판매자 ")));
+    const fields = { ...c.report.fields, seller: c.seller, saleType: (c.saleType || "순신규") as SaleType };
+    const errors = c.report.errors.filter((e) => !(c.report.sellerUnknown && e.startsWith("판매자 ")) && !e.startsWith("판매구분"));
     if (!c.seller) errors.push("판매자를 선택해 주세요.");
+    if (!isSaleType(c.saleType)) errors.push("판매구분(순신규·약정갱신)을 선택해 주세요.");
     if (errors.length === 0) {
       const e = wiredInputError(fields);
       if (e) errors.push(e);
@@ -70,7 +76,7 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
       const x = byId.get(c.requestId);
       if (!x) return ready.includes(c) && !r.ok && r.results.length === 0 ? { ...c, result: { ok: false, message: r.message } } : c;
       if (x.sale) putWiredSale(x.sale);
-      return { ...c, result: { ok: x.ok, message: x.message, duplicate: x.duplicate } };
+      return { ...c, result: { ok: x.ok, message: x.message, duplicate: x.duplicate, sale: x.sale } };
     }));
     const ok = r.results.filter((x) => x.ok).length;
     setNotice(r.results.length ? `${ok}/${r.results.length}건 처리했습니다.` : r.message);
@@ -102,7 +108,7 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
           <button type="button" onClick={analyze} disabled={!text.trim()} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
             판매내용 분석하기
           </button>
-          <span className="text-xs text-ink-muted">분석만으로는 저장되지 않습니다. 여러 보고를 한 번에 붙여넣어도 됩니다.</span>
+          <span className="text-xs text-ink-muted">분석만으로는 저장되지 않습니다. 여러 보고를 한 번에 붙여넣어도 됩니다. 충청정책은 보고에 적지 않아도 됩니다 (유선 예산관리 &gt; 충청정책 관리).</span>
         </div>
       </section>
 
@@ -151,7 +157,7 @@ function PreviewCard({
   const done = card.result?.ok;
   const dup = !done && f.line && f.receivedAt ? findLikelyDuplicate(existing, f.line, f.receivedAt, f.products) : undefined;
   const secured = f.kos + f.other + f.spot;
-  const plans = splitPlans(f.plan, f.products);
+  const savedLines = card.result?.sale?.lines ?? [];
   const row = (label: string, value: ReactNode) => (
     <div className="flex gap-2 py-0.5">
       <dt className="w-28 shrink-0 text-ink-sub">{label}</dt>
@@ -191,33 +197,55 @@ function PreviewCard({
               f.seller
             ),
           )}
-          {row("상품", f.products.length ? <ProductBadges products={f.products} /> : blank)}
-          {row("접수일", f.receivedAt || blank)}
-          {row("개통 예정일", f.scheduledAt || blank)}
           {row(
-            "요금제",
-            plans.length ? (
-              <ul>
-                {plans.map((p, i) => (
-                  <li key={i}>
-                    {p.product && <b className="mr-1">{p.product}</b>}
-                    {p.plan}
-                  </li>
+            "판매구분",
+            card.report.saleTypeUnknown && !done ? (
+              <select aria-label="판매구분 선택" value={card.saleType} onChange={(e) => onChange({ ...card, saleType: e.target.value as SaleType | "" })} className={`h-8 rounded-lg border px-2 text-sm ${card.saleType ? "border-line" : "border-rose-300"}`}>
+                <option value="">선택 (보고에서 못 읽음)</option>
+                {SALE_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
                 ))}
+              </select>
+            ) : (
+              <SaleTypeBadge type={card.saleType} />
+            ),
+          )}
+          {row(
+            "상품별 판매",
+            f.products.length ? (
+              <ul className="space-y-0.5" aria-label="상품별 판매 미리보기">
+                {f.products.map((p, i) => {
+                  const saved = savedLines[i];
+                  return (
+                    <li key={i} className="flex flex-wrap items-baseline gap-1.5">
+                      <span className="text-xs font-semibold tabular-nums text-ink-sub">{saved ? `${saved.saleType} No.${saved.no}` : `${i + 1}.`}</span>
+                      <b>{p}</b>
+                      <span className={f.plans[i] ? "" : "text-ink-muted"}>{f.plans[i] || "요금제 없음"}</span>
+                    </li>
+                  );
+                })}
+                <li className="text-[11px] text-ink-muted">
+                  상품별 실적 {f.products.length}건 · 고객 접수 1건{!done && " · 판매번호는 등록할 때 부여 (판매구분·월별 따로)"}
+                </li>
               </ul>
             ) : (
               blank
             ),
           )}
+          {row("접수일", f.receivedAt || blank)}
+          {row("개통 예정일", f.scheduledAt || blank)}
           {row("동판", f.dongpan || blank)}
         </dl>
         <dl className="text-sm">
           {row("확보(KOS제외)", <span className="tabular-nums text-emerald-700">+{won(f.kos)}</span>)}
-          {row("그외(스팟제외)", <span className="tabular-nums text-emerald-700">+{won(f.other)}{f.otherName && <span className="ml-1 text-xs text-ink-sub">[{f.otherName}]</span>}</span>)}
-          {row("충청정책(스팟)", <span className="tabular-nums text-emerald-700">+{won(f.spot)}{f.spotNo && <span className="ml-1 text-xs text-ink-sub">[{f.spotNo}]</span>}</span>)}
+          {row("그외(스팟제외)", <span className="tabular-nums text-emerald-700">+{won(f.other)} <span className="text-[11px] text-ink-muted">(총금액 1번)</span></span>)}
+          {row("그외 정책명", f.otherName || f.other > 0 ? <span className="inline-flex flex-wrap items-center gap-1"><PolicyNames sale={f} />{splitPolicyNames(f.otherName).length > 1 && <span className="text-[11px] text-ink-muted">{splitPolicyNames(f.otherName).length}개</span>}</span> : blank)}
+          {f.spot > 0 && row("충청정책(이전 양식)", <span className="tabular-nums text-emerald-700">+{won(f.spot)}{f.spotNo && <span className="ml-1 text-xs text-ink-sub">[{f.spotNo}]</span>}</span>)}
           {row("고객혜택", <span className="tabular-nums text-rose-600">−{won(f.benefit)}</span>)}
           {row("고객혜택번호", f.benefitNo || blank)}
-          {row("잔여예산", <b className="tabular-nums">{signedWon(secured - f.benefit)}</b>)}
+          {row("잔여예산", <b className="tabular-nums">{signedWon(secured - f.benefit)} <span className="text-[11px] font-normal text-ink-muted">(접수 1건 기준, 상품 수만큼 늘지 않음)</span></b>)}
           {row("점장관리", f.memo ? <span className="whitespace-pre-wrap">{f.memo}</span> : blank)}
         </dl>
       </div>
