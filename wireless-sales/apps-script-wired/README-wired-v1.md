@@ -46,3 +46,11 @@
 4. `feature/wired-v1` → main 병합 → Vercel 운영 배포
 5. 운영 읽기 전용 확인: 무선 화면·무선 예산 금액 그대로, 유선 메뉴 열림(0건)
 - 무선장표·무선 Apps Script(운영 버전 41)는 바꾸지 않는다.
+
+## 운영 (2026-11-29 반영)
+- 유선 운영 스프레드시트: "유선장표 운영 (KT플라자 유성점 관리 · 유선 전용)" `1ju9gS8XUkYKdTXqyxh9BKyyUT2MSyKFYEiJzKQVAhYQ` (판매 0건으로 시작, TEST 데이터 복사 안 함)
+- 유선 운영 Apps Script: "유선관리_운영 (KT플라자 유성점 관리)" `182-pCJN73K28QsgdtDb1OukMMSK9EGS9XNaz40UkMCTZ5qZVf8-z5lUk` — 웹앱 버전 1 (코드 = TEST 검증본과 동일)
+  - 스크립트 속성: `API_SECRET`(운영 전용, TEST 와 다른 값), `WIRED_SPREADSHEET_ID`(위 운영 시트)
+- Vercel Production 환경변수: `WIRED_APPS_SCRIPT_URL`, `WIRED_APPS_SCRIPT_API_SECRET`
+- 배포 전 백업: 코드 `backup/before-wired-v1-20261129` (main 4c070ba), 무선장표 사본 "무선장표_백업_2026-11-29_유선관리_운영반영전"
+- 복구 방법: Vercel 에서 이전 운영 배포(main 4c070ba)를 다시 Promote — 무선장표·무선 Apps Script(v41)는 바뀌지 않았으므로 그대로
