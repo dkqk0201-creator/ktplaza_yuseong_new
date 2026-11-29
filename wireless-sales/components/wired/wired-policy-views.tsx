@@ -7,7 +7,7 @@ import { parseWiredAmount } from "@/lib/wired/report";
 import { splitPolicyNames, type WiredSale } from "@/lib/wired/types";
 import { EmptyBox, FilterChips } from "@/components/work-ui";
 import { putWiredSale } from "@/components/wired/use-wired-sales";
-import { BudgetEditor, PeriodFilter, PolicyNames, SaleDetailDialog, SaleTypeBadge, SumTile, UnitList, lineText, md, usePeriod, won } from "@/components/wired/wired-common";
+import { BudgetEditor, PeriodFilter, PolicyNames, SaleDetailDialog, SaleTypeCell, SumTile, UnitList, lineText, md, usePeriod, won } from "@/components/wired/wired-common";
 
 /*
  * 유선 예산관리 안의 정책 관리 탭 (유선 전용 — 무선예산·무선 충청관리와 무관).
@@ -26,7 +26,7 @@ export function OtherPolicyTab({ sales, today }: { sales: WiredSale[]; today: st
   const [editId, setEditId] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [q, setQ] = useState("");
-  const inPeriod = useMemo(() => applyFilter(sales, p.filter), [sales, p.filter]);
+  const inPeriod = useMemo(() => applyFilter(sales, p.filter, "receipt"), [sales, p.filter]);
   const withOther = inPeriod.filter((s) => s.other > 0 || s.otherName.trim());
   const missing = withOther.filter((s) => s.other > 0 && !s.otherName.trim());
   const rows = useMemo(() => {
@@ -85,7 +85,7 @@ export function OtherPolicyTab({ sales, today }: { sales: WiredSale[]; today: st
               {rows.map((s) => (
                 <tr key={s.id} className={s.other > 0 && !s.otherName.trim() ? "bg-amber-50/60" : undefined}>
                   <td className="px-3 py-2.5 whitespace-nowrap">{md(s.receivedAt)}</td>
-                  <td className="px-3 py-2.5"><SaleTypeBadge type={s.saleType} /></td>
+                  <td className="px-3 py-2.5"><SaleTypeCell sale={s} /></td>
                   <td className="px-3 py-2.5 whitespace-nowrap font-semibold">{s.customer}</td>
                   <td className="px-3 py-2.5 whitespace-nowrap">{s.seller}</td>
                   <td className="px-3 py-2.5"><UnitList sale={s} /></td>
@@ -130,8 +130,8 @@ export function SpotPolicyTab({ sales, today }: { sales: WiredSale[]; today: str
   const [openId, setOpenId] = useState<string | null>(null);
   const [view, setView] = useState<"pick" | "groups">("pick");
 
-  const rows = useMemo(() => applyFilter(sales, p.filter).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt) || a.createdAt.localeCompare(b.createdAt)), [sales, p.filter]);
-  const groups = useMemo(() => spotGroups(applyFilter(sales, p.filter)), [sales, p.filter]);
+  const rows = useMemo(() => applyFilter(sales, p.filter, "receipt").sort((a, b) => a.receivedAt.localeCompare(b.receivedAt) || a.createdAt.localeCompare(b.createdAt)), [sales, p.filter]);
+  const groups = useMemo(() => spotGroups(applyFilter(sales, p.filter, "receipt")), [sales, p.filter]);
   const amount = parseWiredAmount(amountText);
   const allPicked = rows.length > 0 && rows.every((s) => picked.has(s.id));
 
@@ -278,7 +278,7 @@ export function SpotPolicyTab({ sales, today }: { sales: WiredSale[]; today: str
                         <input type="checkbox" aria-label={`${s.customer} 선택`} checked={picked.has(s.id)} onChange={() => toggle(s.id)} />
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">{md(s.receivedAt)}</td>
-                      <td className="px-3 py-2.5"><SaleTypeBadge type={s.saleType} /></td>
+                      <td className="px-3 py-2.5"><SaleTypeCell sale={s} /></td>
                       <td className="px-3 py-2.5 whitespace-nowrap font-semibold">{s.customer}</td>
                       <td className="px-3 py-2.5 whitespace-nowrap">{lineText(s.line)}</td>
                       <td className="px-3 py-2.5 whitespace-nowrap">{s.seller}</td>
@@ -329,7 +329,7 @@ export function SpotPolicyTab({ sales, today }: { sales: WiredSale[]; today: str
                   {group.sales.map((x) => (
                     <tr key={x.sale.id}>
                       <td className="px-3 py-2 whitespace-nowrap">{md(x.sale.receivedAt)}</td>
-                      <td className="px-3 py-2"><SaleTypeBadge type={x.sale.saleType} /></td>
+                      <td className="px-3 py-2"><SaleTypeCell sale={x.sale} /></td>
                       <td className="px-3 py-2 font-semibold whitespace-nowrap">{x.sale.customer}</td>
                       <td className="px-3 py-2 whitespace-nowrap">{x.sale.seller}</td>
                       <td className="px-3 py-2">{x.sale.products.join(", ")}</td>

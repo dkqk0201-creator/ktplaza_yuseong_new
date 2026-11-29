@@ -8,6 +8,7 @@ import { AMOUNT_MAX, MEMO_STATUSES, WIRED_ID_RE, WIRED_LINE_ID_RE, isValidDate, 
  *   { op: "lineOpen", id, lineId, version, done }     상품 1개 개통 완료 체크 / 해제 (version = 상품 행 버전, 이력: 유선개통이력)
  *   { op: "open", id, version, done }                 1차 이전 등록(상품 행 없음) 개통 완료 체크 / 해제
  *   { op: "renewConfirm", id, version, done }         GTT 없는 약정갱신 예산 확정 / 해제 (점장 직접, 이력: 유선예산수정이력)
+ *   { op: "lineRetype", id, version, lines: [{id, version}] }  4차: 약정갱신 번호로 남은 GTT → 순신규 번호 (기존 상품 행 수정, 예산·접수 그대로, 이력: 유선개통이력)
  *   { op: "schedule", id, version, date }             개통 예정일 변경 (이력: 유선개통이력)
  *   { op: "memo", id, version, status }               점장관리 상태 (이력: 유선점장관리이력)
  *   { op: "budget", id, version, kos, otherName, other, benefit, reason? }  확보·그외(정책명 여러 개)·고객혜택 (이력: 유선예산수정이력)
@@ -27,6 +28,16 @@ function parseChange(o: Record<string, unknown>): WiredChange | string {
     case "renewConfirm":
       if (typeof o.done !== "boolean") return "확정 여부가 없습니다.";
       return { op: "renewConfirm", ...base, done: o.done };
+    case "lineRetype": {
+      const ls = o.lines;
+      if (!Array.isArray(ls) || ls.length < 1 || ls.length > 8) return "바꿀 GTT 상품 정보가 없습니다. 새로고침해 주세요.";
+      const lines: { id: string; version: number }[] = [];
+      for (const x of ls as Record<string, unknown>[]) {
+        if (!x || typeof x.id !== "string" || !WIRED_LINE_ID_RE.test(x.id) || typeof x.version !== "number" || !Number.isInteger(x.version) || x.version < 1) return "상품 판매 ID 가 올바르지 않습니다.";
+        lines.push({ id: x.id, version: x.version });
+      }
+      return { op: "lineRetype", ...base, lines };
+    }
     case "lineOpen":
       if (typeof o.lineId !== "string" || !WIRED_LINE_ID_RE.test(o.lineId)) return "상품 판매 ID 가 올바르지 않습니다.";
       if (typeof o.done !== "boolean") return "완료 여부가 없습니다.";

@@ -6,7 +6,7 @@ import { copyText } from "@/components/copy-text";
 import { newRequestId, registerWiredSales } from "@/lib/wired/api";
 import { monthLabel, findLikelyDuplicate } from "@/lib/wired/calc";
 import { WIRED_REPORT_TEMPLATE, parseWiredReports, type WiredReport } from "@/lib/wired/report";
-import { SALE_TYPES, isSaleType, splitPolicyNames, wiredInputError, type SaleType, type WiredSale } from "@/lib/wired/types";
+import { SALE_TYPES, isSaleType, lineSaleType, splitPolicyNames, wiredInputError, type SaleType, type WiredSale } from "@/lib/wired/types";
 import { loadWiredSales, putWiredSale, useWiredSales } from "@/components/wired/use-wired-sales";
 import { PolicyNames, SaleTypeBadge, lineText, signedWon, won } from "@/components/wired/wired-common";
 
@@ -249,7 +249,7 @@ function PreviewCard({
                   const saved = savedLines[i];
                   return (
                     <li key={i} className="flex flex-wrap items-baseline gap-1.5">
-                      <span className="text-xs font-semibold tabular-nums text-ink-sub">{saved ? `${saved.saleType} No.${saved.no}` : `${i + 1}.`}</span>
+                      <span className="text-xs font-semibold tabular-nums text-ink-sub">{saved ? `${saved.saleType} No.${saved.no}` : isSaleType(card.saleType) ? `${i + 1}. ${lineSaleType(card.saleType, p)}` : `${i + 1}.`}</span>
                       <b>{p}</b>
                       <span className={f.plans[i] ? "" : "text-ink-muted"}>{f.plans[i] || "요금제 없음"}</span>
                     </li>
@@ -258,6 +258,7 @@ function PreviewCard({
                 <li className="text-[11px] text-ink-muted">
                   상품별 실적 {f.products.length}건 · 고객 접수 1건{!done && " · 판매번호는 등록할 때 부여 (판매구분·월별 따로)"}
                   {card.saleType === "약정갱신" && ` · 개통관리 대상: ${f.products.filter((p) => p === "GTT").length ? "GTT 만" : "없음 (재약정)"}`}
+                  {card.saleType === "약정갱신" && f.products.includes("GTT") && " · GTT 는 재약정 상품이 아니라 순신규 번호·순신규 실적으로 분리 (고객 접수·예산은 1건)"}
                 </li>
               </ul>
             ) : (

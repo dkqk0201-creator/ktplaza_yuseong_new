@@ -22,18 +22,23 @@ export function WiredStatsView({ today }: { today: string }) {
 function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
   const p = usePeriod(today);
   const rows = useMemo(() => applyFilter(sales, p.filter), [sales, p.filter]);
-  const st = useMemo(() => wiredStats(rows), [rows]);
+  // 상품별 판매실적은 상품 행의 판매구분 기준 (판매구분 필터를 고르면 그 구분 상품만 셈)
+  const st = useMemo(() => wiredStats(rows, p.filter.saleType), [rows, p.filter.saleType]);
   const rate = st.total.targets ? Math.round((st.total.openedUnits / st.total.targets) * 100) : 0;
   const type = (g: string) => st.bySaleType.find((x) => x.group === g)?.row;
   return (
     <>
       <PeriodFilter p={p} sales={sales} />
-      <p className="mb-2 text-xs text-ink-muted">기간 기준: {WIRED_PERIOD_BASIS_LABEL} · 고객 접수는 고객 단위로 한 번, 상품별 판매실적은 상품마다 1건 (인터넷·TV·GTT = 3건, 추가TV 2대 = 2건).</p>
+      <p className="mb-2 text-xs text-ink-muted">
+        기간 기준: {WIRED_PERIOD_BASIS_LABEL} · 고객 접수는 고객 단위로 한 번, 상품별 판매실적은 상품마다 1건 (인터넷·TV·GTT = 3건, 추가TV 2대 = 2건).
+        상품의 판매구분은 상품별 — 약정갱신 보고의 GTT 는 순신규 상품으로 셉니다 (판매구분별 표의 고객 접수는 접수(보고) 판매구분 칸에서 한 번만).
+        {st.total.mixed > 0 && ` 복합 접수 ${st.total.mixed}건 포함.`}
+      </p>
       <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <SumTile label="고객 접수" value={`${st.total.received}건`} note={`개통 대상 모두 완료 ${st.total.opened}건`} />
         <SumTile label="상품별 판매실적" value={`${st.total.units}건`} tone="brand" note={`개통 대상 ${st.total.targets}건 중 완료 ${st.total.openedUnits}건 (${rate}%)`} />
-        <SumTile label="순신규 (상품별)" value={`${type("순신규")?.units ?? 0}건`} note={`고객 ${type("순신규")?.received ?? 0}건`} />
-        <SumTile label="약정갱신 (상품별)" value={`${type("약정갱신")?.units ?? 0}건`} note={`고객 ${type("약정갱신")?.received ?? 0}건`} />
+        <SumTile label="순신규 (상품별)" value={`${type("순신규")?.units ?? 0}건`} note={typeNote(type("순신규"))} />
+        <SumTile label="약정갱신 (상품별)" value={`${type("약정갱신")?.units ?? 0}건`} note={typeNote(type("약정갱신"))} />
       </div>
       <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {PRODUCT_ORDER.map((pr) => (
@@ -51,6 +56,11 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
       )}
     </>
   );
+}
+
+function typeNote(r: WiredStatsRow | undefined): string {
+  if (!r) return "고객 0건";
+  return `고객 ${r.received}건${r.fromMixed > 0 ? ` · 복합 접수 상품 ${r.fromMixed}건 포함` : ""}`;
 }
 
 function StatsTable({ title, head, rows }: { title: string; head: string; rows: { key: string; row: WiredStatsRow }[] }) {
@@ -73,7 +83,10 @@ function StatsTable({ title, head, rows }: { title: string; head: string; rows: 
           {rows.map(({ key, row }) => (
             <tr key={key}>
               <th scope="row" className="px-3 py-2 text-left font-semibold">{key}</th>
-              <td className="px-3 py-2 text-right">{row.received}</td>
+              <td className="px-3 py-2 text-right">
+                {row.received}
+                {row.fromMixed > 0 && <span className="block text-[10px] text-ink-muted">+복합 접수 상품 {row.fromMixed}</span>}
+              </td>
               <td className="px-3 py-2 text-right font-semibold">{row.units}</td>
               <td className="px-3 py-2 text-right text-emerald-700">{row.openedUnits} / {row.targets}</td>
               {PRODUCT_ORDER.map((p) => (

@@ -1,5 +1,5 @@
 /**
- * KT플라자 유성점 관리 — 유선관리 Apps Script (무선 Apps Script 와 별도 프로젝트, 2026-11-29 1차 · 2차)
+ * KT플라자 유성점 관리 — 유선관리 Apps Script (무선 Apps Script 와 별도 프로젝트, 2026-11-29 1차 · 2차, 11-30 3차 · 4차)
  *
  * 무선장표·무선 Apps Script 와 완전히 분리:
  *   - 스크립트 속성 WIRED_SPREADSHEET_ID 의 "유선 전용" 스프레드시트만 연다 (무선장표 ID 를 넣으면 거부 — 아래 시트 이름 확인).
@@ -9,6 +9,8 @@
  *                        2차: 맨 끝에 "판매구분" 칸 추가 (1차 시트는 첫 등록 때 제목만 덧붙임, 기존 행은 그대로 = 구분 없음)
  *   "유선상품판매"     — 2차: 상품 1개 = 1행 (추가TV 2대 = 2행). 판매ID 로 접수와 연결.
  *                        번호 = 같은 달(접수일)·같은 판매구분 안에서 1부터 (순신규 No.1 ≠ 약정갱신 No.1), 잠금 안에서 매김 → 중복 번호 없음
+ *                        4차: 판매구분은 상품별 — 약정갱신 보고의 GTT 는 순신규 번호 (재약정 상품 아님). 접수·예산은 그대로 1건.
+ *                        상태 "변경전번호" 행 = 4차 이전 약정갱신 GTT 번호를 순신규로 바꿀 때 남긴 옛 번호 (다시 발급 안 함, 판매로 세지 않음)
  *   "유선충청내역"     — 2차: 점장이 등록한 충청정책 1건 = 1행 (판매ID·충청번호·금액·일괄ID). 취소는 상태만 바꿈 (지우지 않음)
  *   "유선개통이력"     — 개통 완료/해제(상품별)·개통 예정일 변경 1건 = 1행
  *   "유선점장관리이력" — 점장관리 상태 변경 1건 = 1행
@@ -25,6 +27,8 @@
  *   op "open"     { id, version, done: true|false, by } → { sale }       1차 이전 등록(상품 행 없음)만
  *   op "renewConfirm" { id, version, done, by } → { sale }  3차: GTT 없는 약정갱신 접수의 예산 확정/해제 (점장 직접).
  *                        접수 행의 개통완료·일시·처리자 칸에 저장 (상품 행은 그대로 — 신규 개통 완료로 세지 않음), 이력: 유선예산수정이력
+ *   op "retypePreview" → { items }  4차: 약정갱신 번호로 남은 GTT 와 예상 순신규 번호 (읽기 전용)
+ *   op "lineRetype" { id, lines: [{id, version}], by } → { sale, changes }  4차: 그 접수의 약정갱신 GTT → 순신규 번호 (기존 행 수정)
  *   op "spotAdd"    { batchId, spotNo, amount, targets: [판매ID…], by } → { sales, added, skipped }  충청 일괄등록 (같은 번호 중복 제외)
  *   op "spotCancel" { entryIds: [...] | batchId, by } → { sales, cancelled }  충청 등록 취소(되돌리기)
  *   op "schedule" { id, version, date, by } → { sale }
@@ -115,7 +119,8 @@ function kwHandle_(body) {
   }
   if (op === "list") return kwList_(ss);
   if (op === "history") return kwHistory_(ss, body);
-  if (["create", "open", "lineOpen", "renewConfirm", "schedule", "memo", "budget", "spotAdd", "spotCancel"].indexOf(op) < 0) return { ok: false, message: "알 수 없는 유선 작업입니다." };
+  if (op === "retypePreview") return kwRetypePreview_(ss);
+  if (["create", "open", "lineOpen", "renewConfirm", "schedule", "memo", "budget", "spotAdd", "spotCancel", "lineRetype"].indexOf(op) < 0) return { ok: false, message: "알 수 없는 유선 작업입니다." };
 
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) return { ok: false, message: "다른 저장이 진행 중입니다. 잠시 후 다시 시도해 주세요.", busy: true };
@@ -124,6 +129,7 @@ function kwHandle_(body) {
     if (op === "lineOpen") return kwLineOpen_(ss, body);
     if (op === "spotAdd") return kwSpotAdd_(ss, body);
     if (op === "spotCancel") return kwSpotCancel_(ss, body);
+    if (op === "lineRetype") return kwLineRetype_(ss, body);
     return kwChange_(ss, body);
   } finally {
     lock.releaseLock();
@@ -370,13 +376,30 @@ function kwIsOpenTarget_(saleType, product) {
   return saleType === "순신규" || product === "GTT";
 }
 
+/** 상품별 판매구분 (4차): GTT 는 재약정 상품이 아니므로 보고가 약정갱신이어도 순신규. 그 밖의 상품은 보고 판매구분 그대로 */
+function kwLineSaleType_(reportType, product) {
+  return product === "GTT" ? "순신규" : reportType;
+}
+
+/** 그 달·그 판매구분에서 지금까지 쓴 가장 큰 번호 (취소·변경 전 번호 보존 행 포함 — 한 번 쓴 번호는 다시 쓰지 않음) */
+function kwMaxNo_(lrows, month, saleType) {
+  var maxNo = 0;
+  for (var i = 0; i < lrows.length; i++) {
+    if (kwText_(lrows[i][KW_L["번호월"]]).trim() !== month || kwText_(lrows[i][KW_L["판매구분"]]).trim() !== saleType) continue;
+    var n = Number(kwText_(lrows[i][KW_L["번호"]]).trim());
+    if (n > maxNo) maxNo = n;
+  }
+  return maxNo;
+}
+
 /**
  * 접수에 상품 행·충청을 붙이고 예산 확정(opened) 판단:
  *   상품 행이 있으면 개통 대상 상품이 모두 개통 완료일 때 확정.
  *   개통 대상이 없는 접수(GTT 없는 약정갱신)는 점장이 직접 확정한 것(접수 행 개통완료 칸 = renewConfirmed)만 확정.
  */
 function kwAttach_(sale, att) {
-  var lines = (att.lines[sale.id] || []).slice().sort(function (a, b) { return a.no - b.no; });
+  // 장표에 적힌 순서 그대로 (= 보고에 적은 상품 순서). 4차부터 한 접수에 순신규·약정갱신 번호가 섞일 수 있어 번호로 정렬하지 않음
+  var lines = (att.lines[sale.id] || []).slice();
   sale.lines = lines.map(function (l) {
     return { id: l.id, saleType: l.saleType, month: l.month, no: l.no, product: l.product, plan: l.plan, opened: l.opened, openedAt: l.openedAt, openedBy: l.openedBy, version: l.version };
   });
@@ -495,25 +518,24 @@ function kwCreate_(ss, body) {
   var saleId = "w-" + Utilities.getUuid().toLowerCase();
   var month = s.receivedAt.slice(0, 7);
 
-  // 1) 상품 행 먼저 (번호: 같은 달·같은 판매구분의 가장 큰 번호 + 1 — 취소된 번호도 다시 쓰지 않음)
+  // 1) 상품 행 먼저 (번호: 같은 달·같은 "상품별 판매구분"의 가장 큰 번호 + 1 — 취소·변경 전 번호도 다시 쓰지 않음)
+  //    4차: 약정갱신 보고의 GTT 는 순신규 번호 (kwLineSaleType_)
   var lrows = lineSheet.getLastRow() >= 2 ? lineSheet.getRange(2, 1, lineSheet.getLastRow() - 1, KW_LINE_HEADER.length).getValues() : [];
-  var maxNo = 0;
-  for (var i = 0; i < lrows.length; i++) {
-    if (kwText_(lrows[i][KW_L["번호월"]]).trim() !== month || kwText_(lrows[i][KW_L["판매구분"]]).trim() !== s.saleType) continue;
-    var n = Number(kwText_(lrows[i][KW_L["번호"]]).trim());
-    if (n > maxNo) maxNo = n;
-  }
+  var nextNo = {};
+  for (var ti = 0; ti < KW_SALE_TYPES.length; ti++) nextNo[KW_SALE_TYPES[ti]] = kwMaxNo_(lrows, month, KW_SALE_TYPES[ti]);
   var newLines = [];
   for (var k = 0; k < s.products.length; k++) {
+    var lineType = kwLineSaleType_(s.saleType, s.products[k]);
+    nextNo[lineType] += 1;
     var lr = [];
     for (var c = 0; c < KW_LINE_HEADER.length; c++) lr.push("");
     var setL = function (h, v) { lr[KW_L[h]] = v; };
     setL("상품판매ID", "wl-" + Utilities.getUuid().toLowerCase());
     setL("판매ID", saleId);
     setL("요청ID", requestId);
-    setL("판매구분", s.saleType);
+    setL("판매구분", lineType);
     setL("번호월", month);
-    setL("번호", String(maxNo + k + 1));
+    setL("번호", String(nextNo[lineType]));
     setL("상품", s.products[k]);
     setL("요금제", String(s.plans[k]).trim());
     setL("개통완료", "N");
@@ -602,6 +624,116 @@ function kwLineOpen_(ss, body) {
   for (var j = 0; saved && j < saved.lines.length; j++) if (saved.lines[j].id === body.lineId) back = saved.lines[j];
   if (!back || back.opened !== body.done || back.version !== cur.version + 1) return { ok: false, message: "저장 후 확인에 실패했습니다. 새로고침해 확인해 주세요." };
   return { ok: true, message: "저장했습니다.", sale: saved };
+}
+
+/* ── 4차: 이전에 약정갱신 번호로 저장된 GTT → 순신규 번호로 변경 ── */
+/*
+ * 기존 상품 행(상품판매ID·판매ID·요금제·개통 완료 상태)은 그대로 두고 판매구분·번호만 바꾼다.
+ * 접수 행(고객·예산·개통 예정일·점장관리·충청·그외)은 건드리지 않는다 → 예산은 그대로 접수 1번.
+ * 변경 전 번호(약정갱신 No.n)는 상태 "변경전번호" 행으로 남겨 다시 발급되지 않게 하고, 유선개통이력에 변경 전·후를 남긴다.
+ * 새 순신규 번호 = 그 달 순신규에서 지금까지 쓴 가장 큰 번호 + 1 (취소·보존 행 포함).
+ */
+var KW_RETIRED_STATUS = "변경전번호";
+
+function kwLineRows_(sheet) {
+  return sheet.getLastRow() >= 2 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, KW_LINE_HEADER.length).getValues() : [];
+}
+
+/** 바꿀 대상 (읽기 전용 미리보기): 사용 중인 약정갱신 GTT 상품 행 → 예상 새 번호 */
+function kwRetypePreview_(ss) {
+  var lineSheet = ss.getSheetByName(KW_LINES);
+  if (!lineSheet) return { ok: true, message: "", items: [] };
+  var hp = kwHeaderProblem_(lineSheet, KW_LINE_HEADER);
+  if (hp) return { ok: false, message: "유선상품판매 시트 제목이 다릅니다: " + hp };
+  var lrows = kwLineRows_(lineSheet);
+  var next = {};
+  var items = [];
+  for (var i = 0; i < lrows.length; i++) {
+    if (kwText_(lrows[i][KW_L["상태"]]).trim() !== "사용") continue;
+    var l = kwRowToLine_(lrows[i]);
+    if (!l || l.product !== "GTT" || l.saleType !== "약정갱신") continue;
+    if (next[l.month] === undefined) next[l.month] = kwMaxNo_(lrows, l.month, "순신규");
+    next[l.month] += 1;
+    items.push({ saleId: l.saleId, lineId: l.id, version: l.version, month: l.month, product: l.product, plan: l.plan, opened: l.opened, from: { saleType: "약정갱신", no: l.no }, to: { saleType: "순신규", no: next[l.month] }, row: i + 2 });
+  }
+  return { ok: true, message: "", items: items };
+}
+
+function kwLineRetype_(ss, body) {
+  if (typeof body.id !== "string" || !/^w-[0-9a-f-]{8,40}$/.test(body.id)) return { ok: false, message: "판매 ID 가 올바르지 않습니다." };
+  if (!(body.lines instanceof Array) || body.lines.length < 1 || body.lines.length > 8) return { ok: false, message: "바꿀 GTT 상품 정보가 없습니다. 새로고침해 주세요." };
+  var by = kwStr_(body.by, 40) && body.by ? body.by : "관리자";
+  var lineSheet = ss.getSheetByName(KW_LINES);
+  if (!lineSheet) return { ok: false, message: "유선상품판매 시트가 없습니다." };
+  var hp = kwHeaderProblem_(lineSheet, KW_LINE_HEADER);
+  if (hp) return { ok: false, message: "유선상품판매 시트 제목이 달라 바꾸지 않았습니다: " + hp };
+  var sale = kwLoadSale_(ss, body.id);
+  if (!sale) return { ok: false, message: "접수를 찾지 못했습니다. 새로고침해 주세요." };
+  var lrows = kwLineRows_(lineSheet);
+  // 지금 바꿔야 하는 행 (이 접수의 사용 중 약정갱신 GTT) — 화면이 본 것과 정확히 같아야 진행
+  var targets = [];
+  for (var i = 0; i < lrows.length; i++) {
+    if (kwText_(lrows[i][KW_L["상태"]]).trim() !== "사용") continue;
+    var l = kwRowToLine_(lrows[i]);
+    if (!l || l.saleId !== body.id || l.product !== "GTT" || l.saleType !== "약정갱신") continue;
+    targets.push({ idx: i, line: l });
+  }
+  if (targets.length === 0) return { ok: false, message: "이미 순신규로 바뀌었거나 바꿀 GTT 가 없습니다. 새로고침해 주세요.", sale: sale };
+  if (targets.length !== body.lines.length) return { ok: false, conflict: true, message: "다른 곳에서 먼저 바뀌었습니다. 새로고침해 다시 확인해 주세요.", sale: sale };
+  for (var t = 0; t < targets.length; t++) {
+    var want = null;
+    for (var b = 0; b < body.lines.length; b++) if (body.lines[b] && body.lines[b].id === targets[t].line.id) want = body.lines[b];
+    if (!want || want.version !== targets[t].line.version) return { ok: false, conflict: true, message: "다른 곳에서 먼저 바뀌었습니다. 새로고침해 다시 확인해 주세요.", sale: sale };
+  }
+  var now = kwNow_();
+  var nextNo = {};
+  var retired = [];
+  var changes = [];
+  for (var k = 0; k < targets.length; k++) {
+    var cur = targets[k].line;
+    if (nextNo[cur.month] === undefined) nextNo[cur.month] = kwMaxNo_(lrows, cur.month, "순신규");
+    nextNo[cur.month] += 1;
+    var newNo = nextNo[cur.month];
+    var r = targets[k].idx + 2;
+    var put = function (h, v) { var c = lineSheet.getRange(r, KW_L[h] + 1); c.setNumberFormat("@"); c.setValue(v); };
+    put("판매구분", "순신규");
+    put("번호", String(newNo));
+    put("수정일시", now);
+    put("버전", String(cur.version + 1));
+    // 변경 전 번호 보존 행 (사용 안 함 — 번호 재발급 방지·기록용)
+    var keep = [];
+    for (var c2 = 0; c2 < KW_LINE_HEADER.length; c2++) keep.push("");
+    keep[KW_L["상품판매ID"]] = "wl-" + Utilities.getUuid().toLowerCase();
+    keep[KW_L["판매ID"]] = body.id;
+    keep[KW_L["요청ID"]] = "retype:" + cur.id;
+    keep[KW_L["판매구분"]] = "약정갱신";
+    keep[KW_L["번호월"]] = cur.month;
+    keep[KW_L["번호"]] = String(cur.no);
+    keep[KW_L["상품"]] = cur.product;
+    keep[KW_L["요금제"]] = cur.plan;
+    keep[KW_L["등록일시"]] = now;
+    keep[KW_L["수정일시"]] = now;
+    keep[KW_L["버전"]] = "1";
+    keep[KW_L["상태"]] = KW_RETIRED_STATUS;
+    retired.push(keep);
+    changes.push({ lineId: cur.id, product: cur.product, month: cur.month, from: "약정갱신 No." + cur.no, to: "순신규 No." + newNo });
+  }
+  var at = lineSheet.getLastRow() + 1;
+  lineSheet.getRange(at, 1, retired.length, KW_LINE_HEADER.length).setNumberFormat("@");
+  lineSheet.getRange(at, 1, retired.length, KW_LINE_HEADER.length).setValues(retired);
+  for (var g = 0; g < changes.length; g++) {
+    kwLog_(ss, KW_OPEN_LOG, body.id, "판매번호 변경 (GTT 순신규 분리)",
+      changes[g].product + " " + changes[g].month + " " + changes[g].from, changes[g].product + " " + changes[g].month + " " + changes[g].to, by);
+  }
+  var saved = kwLoadSale_(ss, body.id);
+  var okBack = !!saved && saved.version === sale.version && saved.lines.length === sale.lines.length;
+  for (var v = 0; okBack && v < changes.length; v++) {
+    var found = false;
+    for (var w = 0; w < saved.lines.length; w++) if (saved.lines[w].id === changes[v].lineId && saved.lines[w].saleType === "순신규") found = true;
+    if (!found) okBack = false;
+  }
+  if (!okBack) return { ok: false, message: "저장 후 확인에 실패했습니다. 유선상품판매를 확인해 주세요." };
+  return { ok: true, message: "GTT " + changes.length + "건을 순신규 번호로 바꿨습니다 (" + changes.map(function (x) { return x.from + " → " + x.to; }).join(", ") + ").", changes: changes, sale: saved };
 }
 
 /* ── 충청정책 (점장 등록) ── */
@@ -820,7 +952,7 @@ function kwHistory_(ss, body) {
       out.push({
         at: kwStamp_(rows[i][0]),
         id: body.id,
-        kind: kinds[k][1] === "개통" && action === "개통 예정일 변경" ? "개통예정일" : kinds[k][1] === "예산" && action.indexOf("충청") === 0 ? "충청" : kinds[k][1] === "예산" && action.indexOf("약정갱신") === 0 ? "예산확정" : kinds[k][1],
+        kind: kinds[k][1] === "개통" && action === "개통 예정일 변경" ? "개통예정일" : kinds[k][1] === "개통" && action.indexOf("판매번호") === 0 ? "판매번호" : kinds[k][1] === "예산" && action.indexOf("충청") === 0 ? "충청" : kinds[k][1] === "예산" && action.indexOf("약정갱신") === 0 ? "예산확정" : kinds[k][1],
         action: action,
         before: kwText_(rows[i][3]).slice(0, 1000),
         after: kwText_(rows[i][4]).slice(0, 1000),

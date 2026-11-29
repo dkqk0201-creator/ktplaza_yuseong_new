@@ -1,11 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { applyFilter, saleBudget } from "@/lib/wired/calc";
+import { applyFilter, isMixedSale, retypeLines, saleBudget, unitSaleType } from "@/lib/wired/calc";
 import type { WiredSale } from "@/lib/wired/types";
 import { EmptyBox } from "@/components/work-ui";
-import { MemoBadge, OpenBadge, PeriodFilter, SaleDetailDialog, SaleTypeBadge, UnitList, WiredGate, lineText, md, signedWon, usePeriod, won } from "@/components/wired/wired-common";
-import { unitsOf } from "@/lib/wired/calc";
+import { MemoBadge, OpenBadge, PeriodFilter, SaleDetailDialog, SaleTypeCell, UnitList, WiredGate, lineText, md, signedWon, usePeriod, won } from "@/components/wired/wired-common";
+import { unitsIn } from "@/lib/wired/calc";
 
 /* 유선 판매내역: 접수일 기준 기간·판매자·판매구분·상품·검색 → 고객 접수 목록 (상품별 판매번호 함께), 행을 누르면 상세(상품별 판매·예산 구성·이력·예산 수정) */
 export function WiredSalesView({ today }: { today: string }) {
@@ -24,15 +24,36 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
       .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt) || b.createdAt.localeCompare(a.createdAt));
   }, [sales, p.filter, q]);
   const detail = openId ? sales.find((s) => s.id === openId) : undefined;
-  const unitCount = rows.reduce((a, s) => a + unitsOf(s).length, 0);
+  // 상품별 판매 = 상품 행의 판매구분 기준 (판매구분 필터를 고르면 그 구분 상품만). 복합 접수의 GTT 는 순신규
+  const units = rows.flatMap((s) => unitsIn(s, p.filter));
+  const unitCount = units.length;
+  const byType = { 순신규: units.filter((u) => unitSaleType(u) === "순신규").length, 약정갱신: units.filter((u) => unitSaleType(u) === "약정갱신").length };
+  const mixedCount = rows.filter(isMixedSale).length;
+  const needRetype = sales.filter((s) => retypeLines(s).length > 0);
   return (
     <>
       <PeriodFilter p={p} sales={sales} />
+      {needRetype.length > 0 && (
+        <div role="note" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <b>GTT 판매번호 변경 필요 {needRetype.length}건</b> — 4차 이전에 약정갱신 번호로 저장된 GTT 입니다 (GTT 는 순신규). 고객을 눌러 상세에서 변경할 수 있습니다:{" "}
+          {needRetype.map((s) => (
+            <button key={s.id} type="button" onClick={() => setOpenId(s.id)} className="mr-1 font-semibold underline underline-offset-2">
+              {s.customer} {s.receivedAt.slice(5)}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="고객명·판매자·접속번호 검색" aria-label="검색" className="h-9 w-64 rounded-lg border border-line px-3 text-sm" />
         <span className="text-sm text-ink-sub">
           고객 접수 <b className="text-ink">{rows.length}</b>건 · 상품별 판매 <b className="text-ink">{unitCount}</b>건
+          <span className="text-ink-muted"> (순신규 {byType.순신규} · 약정갱신 {byType.약정갱신})</span>
         </span>
+        {mixedCount > 0 && (
+          <span className="text-xs text-ink-muted">
+            복합 접수 {mixedCount}건 포함 — 상품은 상품별 판매구분으로 세고, 고객 접수·예산은 접수 1건으로 한 번만{p.filter.saleType ? " (판매구분 필터는 선택한 구분 상품이 있는 접수를 보여 줌)" : ""}
+          </span>
+        )}
       </div>
       {rows.length === 0 ? (
         <EmptyBox text="조건에 맞는 유선 판매가 없습니다." />
@@ -53,7 +74,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
                   <tr key={s.id} className="cursor-pointer hover:bg-zinc-50" onClick={() => setOpenId(s.id)}>
                     <td className="px-3 py-2.5 whitespace-nowrap">{md(s.receivedAt)}</td>
                     <td className="px-3 py-2.5 whitespace-nowrap">{md(s.scheduledAt)}</td>
-                    <td className="px-3 py-2.5"><SaleTypeBadge type={s.saleType} /></td>
+                    <td className="px-3 py-2.5"><SaleTypeCell sale={s} /></td>
                     <td className="px-3 py-2.5 whitespace-nowrap font-semibold">
                       <button type="button" className="underline-offset-2 hover:underline" onClick={(e) => { e.stopPropagation(); setOpenId(s.id); }}>{s.customer}</button>
                     </td>

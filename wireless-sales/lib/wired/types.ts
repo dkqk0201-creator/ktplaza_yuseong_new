@@ -33,6 +33,20 @@ export function isOpenTarget(saleType: SaleType, product: WiredProduct): boolean
   return saleType === "순신규" || product === "GTT";
 }
 
+/**
+ * 상품별 판매구분 (4차, 2026-11-30): GTT 는 재약정 상품이 아니므로 보고 전체가 약정갱신이어도 순신규로 분리한다.
+ * 인터넷·TV·추가TV 는 보고(접수)의 판매구분을 그대로 따른다. 번호도 이 판매구분으로 따로 매긴다.
+ * (접수 1건·예산 1번은 그대로 — 접수의 판매구분은 보고에 적힌 값으로 남는다)
+ */
+export function lineSaleType(reportType: SaleType, product: WiredProduct): SaleType {
+  return product === "GTT" ? "순신규" : reportType;
+}
+
+/** 4차 이전에 약정갱신 번호로 저장된 GTT (순신규 번호로 바꿔야 함) */
+export function needsGttRetype(l: { saleType: SaleType; product: WiredProduct }): boolean {
+  return l.product === "GTT" && l.saleType === "약정갱신";
+}
+
 /** 상품 1개 (유선상품판매 1행) */
 export interface WiredLine {
   id: string;
@@ -153,7 +167,7 @@ export interface WiredSaleInput {
 export interface WiredHistoryEntry {
   at: string;
   id: string;
-  kind: "개통" | "개통예정일" | "점장관리" | "예산" | "충청" | "예산확정";
+  kind: "개통" | "개통예정일" | "점장관리" | "예산" | "충청" | "예산확정" | "판매번호";
   action: string;
   before: string;
   after: string;
@@ -270,7 +284,7 @@ export function parseWiredHistory(raw: unknown): WiredHistoryEntry | null {
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
   if (!isStr(o.at, 40) || !isStr(o.id, 60) || !isStr(o.action, 40) || !isStr(o.before, 1000) || !isStr(o.after, 1000) || !isStr(o.by, 40)) return null;
-  if (o.kind !== "개통" && o.kind !== "개통예정일" && o.kind !== "점장관리" && o.kind !== "예산" && o.kind !== "충청" && o.kind !== "예산확정") return null;
+  if (o.kind !== "개통" && o.kind !== "개통예정일" && o.kind !== "점장관리" && o.kind !== "예산" && o.kind !== "충청" && o.kind !== "예산확정" && o.kind !== "판매번호") return null;
   return { at: o.at, id: o.id, kind: o.kind, action: o.action, before: o.before, after: o.after, by: o.by };
 }
 

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { changeWired } from "@/lib/wired/api";
-import { OPEN_STATE_LABEL, applyFilter, lineLabel, unitOpenState, unitsOf, type OpenState, type WiredUnit } from "@/lib/wired/calc";
+import { OPEN_STATE_LABEL, applyFilter, lineLabel, unitOpenState, unitsIn, unitsOf, type OpenState, type WiredFilter, type WiredUnit } from "@/lib/wired/calc";
 import type { WiredSale } from "@/lib/wired/types";
 import { EmptyBox } from "@/components/work-ui";
 import { putWiredSale } from "@/components/wired/use-wired-sales";
@@ -32,10 +32,11 @@ interface Row {
   state: OpenState;
 }
 
-function rowsOf(sales: readonly WiredSale[], today: string): Row[] {
+function rowsOf(sales: readonly WiredSale[], today: string, f: Pick<WiredFilter, "saleType">): Row[] {
   const out: Row[] = [];
   for (const s of sales) {
-    const units = unitsOf(s);
+    // 판매구분 필터는 상품별 기준 (약정갱신 보고의 GTT 는 순신규 상품)
+    const units = unitsIn(s, f);
     if (units.length > 0 && units[0].line) {
       for (const u of units) if (u.target) out.push({ key: u.key, sale: s, units: [u], state: unitOpenState(u, today) });
     }
@@ -51,7 +52,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [dates, setDates] = useState<Record<string, string>>({});
-  const base = useMemo(() => rowsOf(applyFilter(sales, p.filter), today).filter((r) => !p.filter.product || r.units.some((u) => u.product === p.filter.product)), [sales, p.filter, today]);
+  const base = useMemo(() => rowsOf(applyFilter(sales, p.filter), today, p.filter).filter((r) => !p.filter.product || r.units.some((u) => u.product === p.filter.product)), [sales, p.filter, today]);
   const counts = useMemo(() => {
     const c = { all: base.length, scheduled: 0, check: 0, done: 0 };
     for (const r of base) c[r.state] += 1;
@@ -172,7 +173,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
                       {opened && <span className="block text-[10px] text-ink-muted">{(line ? line.openedAt : s.openedAt).slice(5, 16)}</span>}
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
-                      <SaleTypeBadge type={s.saleType} /> <span className="font-semibold">{line ? `No.${line.no}` : <span className="text-xs text-ink-muted">번호 없음</span>}</span>
+                      <SaleTypeBadge type={line ? line.saleType : s.saleType} /> <span className="font-semibold">{line ? `No.${line.no}` : <span className="text-xs text-ink-muted">번호 없음</span>}</span>
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap font-semibold">{line ? line.product : s.products.join(", ")}</td>
                     <td className="max-w-[12rem] truncate px-3 py-2.5" title={line ? line.plan : s.plan}>{(line ? line.plan : s.plan) || <span className="text-ink-muted">미입력</span>}</td>

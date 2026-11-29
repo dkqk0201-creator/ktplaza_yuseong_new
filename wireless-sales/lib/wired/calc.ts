@@ -1,4 +1,4 @@
-import { SALE_TYPES, WIRED_DONGPAN, WIRED_PRODUCTS, isOpenTarget, type SaleType, type WiredLine, type WiredProduct, type WiredSale } from "@/lib/wired/types";
+import { SALE_TYPES, WIRED_DONGPAN, WIRED_PRODUCTS, isOpenTarget, needsGttRetype, type SaleType, type WiredLine, type WiredProduct, type WiredSale } from "@/lib/wired/types";
 
 /*
  * 유선 예산·개통 상태·실적 계산 (화면 공통, 저장하지 않음).
@@ -81,6 +81,32 @@ export function unitsOf(s: WiredSale): WiredUnit[] {
   return s.products.map((p, i) => ({ key: `${s.id}#${i}`, sale: s, line: null, product: p, plan: "", opened: s.opened, target: true }));
 }
 
+/** 상품 1개의 판매구분 (상품 행의 판매구분 — 4차부터 GTT 는 약정갱신 보고여도 순신규). 이전 등록은 접수의 판매구분 */
+export function unitSaleType(u: WiredUnit): SaleType | "" {
+  return u.line ? u.line.saleType : u.sale.saleType;
+}
+
+/** 판매구분 필터에 맞는 상품만 ("" = 전체, "미지정" = 이전 등록) */
+export function unitMatchesType(u: WiredUnit, t: WiredFilter["saleType"]): boolean {
+  if (!t) return true;
+  return t === "미지정" ? unitSaleType(u) === "" : unitSaleType(u) === t;
+}
+
+/** 필터에 맞는 상품 단위 (판매구분은 상품별 기준) */
+export function unitsIn(s: WiredSale, f: Pick<WiredFilter, "saleType">): WiredUnit[] {
+  return unitsOf(s).filter((u) => unitMatchesType(u, f.saleType));
+}
+
+/** 복합 접수: 한 접수 안에 순신규·약정갱신 상품이 함께 있음 (예: 약정갱신 인터넷·TV + 순신규 GTT) — 예산은 접수 1번 */
+export function isMixedSale(s: WiredSale): boolean {
+  return new Set(s.lines.map((l) => l.saleType)).size > 1;
+}
+
+/** 4차 이전 등록이라 약정갱신 번호로 남아 있는 GTT 상품 행 */
+export function retypeLines(s: WiredSale): WiredLine[] {
+  return s.lines.filter(needsGttRetype);
+}
+
 /** 개통 대상 상품이 하나도 없는 접수 (GTT 없는 약정갱신) — 예산은 점장 직접 확정 (renewConfirmed) */
 export function noOpenTarget(s: WiredSale): boolean {
   return s.lines.length > 0 && !s.lines.some((l) => isOpenTarget(l.saleType, l.product));
@@ -127,7 +153,9 @@ export interface WiredFilter {
   from: string;
   to: string;
   seller: string;
-  /** 판매구분 ("" = 전체, "미지정" = 1차 이전 등록) */
+  /** 판매구분 ("" = 전체, "미지정" = 1차 이전 등록).
+   *  상품별 기준: 그 판매구분 상품이 하나라도 있는 접수 (복합 접수는 양쪽에 보이지만 상품은 그 구분 것만 센다).
+   *  예산 화면은 applyFilter(…, "receipt") 로 접수 판매구분 기준 → 예산이 두 구분에 중복 합산되지 않음 */
   saleType?: SaleType | "미지정" | "";
   /** 이 상품이 들어 있는 접수만 ("" = 전체) */
   product?: WiredProduct | "";
@@ -137,13 +165,22 @@ export interface WiredFilter {
 export const WIRED_PERIOD_BASIS = "receivedAt" as const;
 export const WIRED_PERIOD_BASIS_LABEL = "접수일";
 
-export function applyFilter(sales: readonly WiredSale[], f: WiredFilter): WiredSale[] {
+/** 판매구분 기준: "line" = 상품별 판매구분 (실적·판매내역·개통관리), "receipt" = 접수(보고) 판매구분 (예산·정책 — 접수 1번만) */
+export type SaleTypeBasis = "line" | "receipt";
+
+export function matchesSaleType(s: WiredSale, t: WiredFilter["saleType"], basis: SaleTypeBasis = "line"): boolean {
+  if (!t) return true;
+  if (basis === "receipt" || s.lines.length === 0) return t === "미지정" ? s.saleType === "" : s.saleType === t;
+  return s.lines.some((l) => l.saleType === t);
+}
+
+export function applyFilter(sales: readonly WiredSale[], f: WiredFilter, basis: SaleTypeBasis = "line"): WiredSale[] {
   return sales.filter((s) => {
     const d = s[WIRED_PERIOD_BASIS];
     if (f.from && d < f.from) return false;
     if (f.to && d > f.to) return false;
     if (f.seller && s.seller !== f.seller) return false;
-    if (f.saleType && (f.saleType === "미지정" ? s.saleType !== "" : s.saleType !== f.saleType)) return false;
+    if (!matchesSaleType(s, f.saleType, basis)) return false;
     if (f.product && !s.products.includes(f.product)) return false;
     return true;
   });
@@ -162,6 +199,10 @@ const zeroProducts = (): ProductCounts => ({ 인터넷: 0, TV: 0, 추가TV: 0, G
 export interface WiredStatsRow {
   /** 고객 접수 건수 (판매 1건 = 1, 상품이 여러 개여도 1) */
   received: number;
+  /** 그중 복합 접수 (약정갱신 인터넷·TV + 순신규 GTT 등) */
+  mixed: number;
+  /** 고객 접수는 다른 판매구분 칸에서 센 복합 접수의 상품 수 (예: 약정갱신 접수의 GTT → 순신규 칸 상품 1, 고객 0) */
+  fromMixed: number;
   /** 그중 모든 상품이 개통 완료된 접수 */
   opened: number;
   /** 상품별 판매실적 합계 (상품 1개 = 1건, 추가TV 2대 = 2건) */
@@ -176,13 +217,18 @@ export interface WiredStatsRow {
   openedProducts: ProductCounts;
 }
 
-const emptyRow = (): WiredStatsRow => ({ received: 0, opened: 0, units: 0, targets: 0, openedUnits: 0, products: zeroProducts(), openedProducts: zeroProducts() });
+const emptyRow = (): WiredStatsRow => ({ received: 0, mixed: 0, fromMixed: 0, opened: 0, units: 0, targets: 0, openedUnits: 0, products: zeroProducts(), openedProducts: zeroProducts() });
 
-function add(row: WiredStatsRow, s: WiredSale) {
-  row.received += 1;
-  // 약정갱신 직접 확정은 예산 확정일 뿐 신규 개통 완료가 아님 → 개통 완료 집계에서 제외
-  if (s.opened && !noOpenTarget(s)) row.opened += 1;
-  for (const u of unitsOf(s)) {
+/** countReceipt=false 면 상품만 더함 (판매구분별 표에서 복합 접수의 다른 구분 상품 — 고객 접수는 접수 판매구분 쪽에서 한 번만) */
+function add(row: WiredStatsRow, s: WiredSale, units: readonly WiredUnit[], countReceipt = true) {
+  if (countReceipt) {
+    row.received += 1;
+    if (isMixedSale(s)) row.mixed += 1;
+    // 약정갱신 직접 확정은 예산 확정일 뿐 신규 개통 완료가 아님 → 개통 완료 집계에서 제외
+    if (s.opened && !noOpenTarget(s)) row.opened += 1;
+  }
+  if (!countReceipt) row.fromMixed += units.length;
+  for (const u of units) {
     row.units += 1;
     row.products[u.product] += 1;
     if (u.target) row.targets += 1;
@@ -212,24 +258,36 @@ export interface WiredStats {
   bySaleType: { group: SaleTypeGroup; row: WiredStatsRow }[];
 }
 
-export function wiredStats(sales: readonly WiredSale[]): WiredStats {
+/**
+ * 실적 집계. 상품별 판매실적은 상품 행의 판매구분 기준 (복합 접수의 GTT 는 순신규 상품 1건).
+ * 고객 접수는 접수 1건 = 1 (판매구분별 표에서는 접수(보고) 판매구분 쪽에만 1 — 순신규·약정갱신 양쪽에 중복으로 세지 않음).
+ * saleType 필터를 주면 그 판매구분 상품만 센다 (고객 접수 = 그 구분 상품이 있는 접수).
+ */
+export function wiredStats(sales: readonly WiredSale[], saleType: WiredFilter["saleType"] = ""): WiredStats {
   const total = emptyRow();
   const sellers = new Map<string, WiredStatsRow>();
   const dong = new Map<DongpanGroup, WiredStatsRow>(DONGPAN_GROUPS.map((g) => [g, emptyRow()]));
   const types = new Map<SaleTypeGroup, WiredStatsRow>(SALE_TYPE_GROUPS.map((g) => [g, emptyRow()]));
   for (const s of sales) {
-    add(total, s);
-    add(types.get(s.saleType || "미지정")!, s);
+    const units = unitsIn(s, { saleType });
+    add(total, s, units);
+    // 고객 접수를 셀 칸: 필터가 있으면 그 판매구분, 없으면 접수(보고)의 판매구분
+    const own = (saleType || s.saleType || "미지정") as SaleTypeGroup;
+    for (const g of SALE_TYPE_GROUPS) {
+      const gu = units.filter((u) => (unitSaleType(u) || "미지정") === g);
+      if (g === own) add(types.get(g)!, s, gu, true);
+      else if (gu.length > 0) add(types.get(g)!, s, gu, false);
+    }
     const key = s.seller || "(판매자 없음)";
     if (!sellers.has(key)) sellers.set(key, emptyRow());
-    add(sellers.get(key)!, s);
-    add(dong.get(dongpanGroup(s.dongpan))!, s);
+    add(sellers.get(key)!, s, units);
+    add(dong.get(dongpanGroup(s.dongpan))!, s, units);
   }
   return {
     total,
     bySeller: [...sellers.entries()].map(([seller, row]) => ({ seller, row })).sort((a, b) => b.row.received - a.row.received || a.seller.localeCompare(b.seller)),
     byDongpan: DONGPAN_GROUPS.map((group) => ({ group, row: dong.get(group)! })).filter((x) => x.row.received > 0 || (WIRED_DONGPAN as readonly string[]).includes(x.group)),
-    bySaleType: SALE_TYPE_GROUPS.map((group) => ({ group, row: types.get(group)! })).filter((x) => x.row.received > 0 || x.group !== "미지정"),
+    bySaleType: SALE_TYPE_GROUPS.map((group) => ({ group, row: types.get(group)! })).filter((x) => x.row.received > 0 || x.row.units > 0 || x.group !== "미지정"),
   };
 }
 

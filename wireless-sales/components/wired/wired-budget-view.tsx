@@ -1,12 +1,12 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { BUDGET_SCOPE_LABEL, applyFilter, inScope, isPartlyOpened, noOpenTarget, saleBudget, sumBudget, type BudgetScope } from "@/lib/wired/calc";
+import { BUDGET_SCOPE_LABEL, applyFilter, inScope, isMixedSale, isPartlyOpened, matchesSaleType, noOpenTarget, saleBudget, sumBudget, type BudgetScope } from "@/lib/wired/calc";
 import { changeWired } from "@/lib/wired/api";
 import type { WiredSale } from "@/lib/wired/types";
 import { putWiredSale } from "@/components/wired/use-wired-sales";
 import { EmptyBox, FilterChips } from "@/components/work-ui";
-import { OpenBadge, PeriodFilter, PolicyNames, SaleDetailDialog, SaleTypeBadge, SumTile, UnitList, WiredGate, lineText, md, signedWon, usePeriod, won } from "@/components/wired/wired-common";
+import { OpenBadge, PeriodFilter, PolicyNames, SaleDetailDialog, SaleTypeCell, SumTile, UnitList, WiredGate, lineText, md, signedWon, usePeriod, won } from "@/components/wired/wired-common";
 import { OtherPolicyTab, SpotPolicyTab } from "@/components/wired/wired-policy-views";
 
 /*
@@ -54,7 +54,11 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
   const [renewOnly, setRenewOnly] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const inPeriod = useMemo(() => applyFilter(sales, p.filter), [sales, p.filter]);
+  // 예산은 접수 1건에 한 번 — 판매구분 필터는 접수(보고) 판매구분 기준 (복합 접수가 순신규·약정갱신 양쪽에 중복 합산되지 않게)
+  const inPeriod = useMemo(() => applyFilter(sales, p.filter, "receipt"), [sales, p.filter]);
+  const mixedIn = inPeriod.filter(isMixedSale).length;
+  // 판매구분 필터 때문에 이 화면에서 빠졌지만 그 구분 상품을 가진 복합 접수 (예: 순신규 필터 — 약정갱신 접수의 GTT)
+  const mixedElsewhere = p.filter.saleType ? applyFilter(sales, { ...p.filter, saleType: "" }, "receipt").filter((s) => isMixedSale(s) && !matchesSaleType(s, p.filter.saleType, "receipt") && matchesSaleType(s, p.filter.saleType, "line")) : [];
   const scoped = useMemo(() => inPeriod.filter((s) => inScope(s, scope)), [inPeriod, scope]);
   const t = sumBudget(scoped);
   const planned = sumBudget(inPeriod.filter((s) => !s.opened));
@@ -106,6 +110,13 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
           예정 = 개통 완료 전 · 확정 = 고객의 개통 대상 상품 모두 개통 완료 또는 약정갱신 직접 확정 (서로 겹치지 않음, 약정갱신은 GTT 만 개통 대상){partly > 0 && ` · 일부 상품만 개통된 ${partly}건은 예정에 포함`}
         </span>
       </div>
+      {(mixedIn > 0 || mixedElsewhere.length > 0) && (
+        <p role="note" className="mb-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+          <b>복합 접수 기준</b> — 약정갱신 인터넷·TV + 순신규 GTT 처럼 한 고객 접수에 두 판매구분 상품이 있어도 예산은 <b>접수 1건으로 한 번만</b> 계산하고, 상품별로 나누지 않습니다. 예산의 판매구분 필터는 <b>접수(보고) 판매구분</b> 기준입니다.
+          {mixedIn > 0 && ` 이 목록의 복합 접수 ${mixedIn}건.`}
+          {mixedElsewhere.length > 0 && ` ${p.filter.saleType} 상품이 있지만 접수 판매구분이 달라 이 예산에 넣지 않은 복합 접수 ${mixedElsewhere.length}건 (${mixedElsewhere.map((s) => s.customer).join(", ")}) — 그 예산은 해당 접수 판매구분 쪽에 한 번만 들어 있습니다.`}
+        </p>
+      )}
       {renewAll.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900">
           <b>GTT 없는 약정갱신 {renewAll.length}건</b> — 개통관리 대상이 없어 점장이 [약정갱신 확정]으로 직접 확정합니다 (확정 전 = 예정예산).
@@ -161,7 +172,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
                 return (
                   <tr key={s.id}>
                     <td className="px-3 py-2.5 whitespace-nowrap">{md(s.receivedAt)}</td>
-                    <td className="px-3 py-2.5"><SaleTypeBadge type={s.saleType} /></td>
+                    <td className="px-3 py-2.5"><SaleTypeCell sale={s} /></td>
                     <td className="px-3 py-2.5 whitespace-nowrap font-semibold">{s.customer}</td>
                     <td className="px-3 py-2.5 whitespace-nowrap">{lineText(s.line)}</td>
                     <td className="px-3 py-2.5 whitespace-nowrap">{s.seller}</td>

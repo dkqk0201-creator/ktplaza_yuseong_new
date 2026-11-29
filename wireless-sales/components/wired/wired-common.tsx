@@ -5,8 +5,10 @@ import { formatCtn, formatNumber } from "@/lib/format";
 import { changeWired, fetchWiredHistory } from "@/lib/wired/api";
 import {
   OPEN_STATE_LABEL,
+  isMixedSale,
   isOverdue,
   isPartlyOpened,
+  retypeLines,
   daysBetween,
   lineLabel,
   monthLabel,
@@ -86,6 +88,28 @@ export function SaleTypeBadge({ type }: { type: SaleType | "" }) {
   return <span className={`inline-flex rounded-md px-1.5 py-0.5 text-[11px] font-bold whitespace-nowrap ring-1 ring-inset ${tone}`}>{type || "이전 등록"}</span>;
 }
 
+/**
+ * 접수의 판매구분 + 복합 표시. 접수(보고) 판매구분 배지 옆에
+ *   - 복합 접수(약정갱신 인터넷·TV + 순신규 GTT): "＋순신규 GTT" — 예산은 접수 1번, 상품 실적은 상품별 구분
+ *   - 4차 이전 등록이라 GTT 가 약정갱신 번호로 남은 접수: "GTT 번호 변경 필요"
+ */
+export function SaleTypeCell({ sale }: { sale: WiredSale }) {
+  const mixed = isMixedSale(sale);
+  const other = mixed ? sale.lines.filter((l) => l.saleType !== sale.saleType) : [];
+  const retype = retypeLines(sale).length;
+  return (
+    <span className="inline-flex flex-col items-start gap-0.5">
+      <SaleTypeBadge type={sale.saleType} />
+      {mixed && (
+        <span title="한 고객 접수에 순신규·약정갱신 상품이 함께 있음 — 고객 접수·예산은 1건, 상품별 실적은 판매구분별로 따로 셈" className="text-[10px] font-semibold whitespace-nowrap text-sky-800">
+          ＋{[...new Set(other.map((l) => l.saleType))].join("·")} {other.map((l) => l.product).join("·")} (복합)
+        </span>
+      )}
+      {retype > 0 && <span className="rounded bg-amber-100 px-1 text-[10px] font-bold whitespace-nowrap text-amber-800">GTT 번호 변경 필요</span>}
+    </span>
+  );
+}
+
 /** 상품별 판매 (번호·상품) — "순신규 No.3 인터넷" */
 export function UnitList({ sale, showPlan = false }: { sale: WiredSale; showPlan?: boolean }) {
   const units = unitsOf(sale);
@@ -94,7 +118,7 @@ export function UnitList({ sale, showPlan = false }: { sale: WiredSale; showPlan
     <ul className="space-y-0.5">
       {units.map((u) => (
         <li key={u.key} className="flex flex-wrap items-center gap-1 text-xs whitespace-nowrap">
-          <span className="font-semibold tabular-nums text-ink-sub">No.{u.line!.no}</span>
+          <span className="font-semibold tabular-nums text-ink-sub">{u.line!.saleType !== sale.saleType ? `${u.line!.saleType} ` : ""}No.{u.line!.no}</span>
           <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] font-semibold text-ink-sub">{u.product}</span>
           {u.opened && u.target && <span className="text-[10px] font-bold text-emerald-700">✓개통</span>}
           {!u.target && <span className="text-[10px] text-ink-muted">재약정</span>}
@@ -328,7 +352,7 @@ export function SaleDetailDialog({ sale, today, onClose }: { sale: WiredSale; to
           </button>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <SaleTypeBadge type={sale.saleType} />
+          <SaleTypeCell sale={sale} />
           <ProductBadges products={sale.products} />
           <OpenBadge sale={sale} today={today} />
           {sale.memo.trim() && <MemoBadge status={sale.memoStatus} />}
@@ -358,6 +382,12 @@ export function SaleDetailDialog({ sale, today, onClose }: { sale: WiredSale; to
                 ))}
               </tbody>
             </table>
+            {isMixedSale(sale) && (
+              <p className="border-t border-line px-3 py-1.5 text-[11px] text-ink-muted">
+                복합 접수: GTT 는 재약정 상품이 아니라 순신규 번호·순신규 실적으로 셉니다. 고객 접수·예산은 이 접수 1건으로 한 번만 계산합니다 (예산 화면의 판매구분 필터는 접수 판매구분 {sale.saleType} 기준).
+              </p>
+            )}
+            <RetypePanel sale={sale} onDone={() => setSeq((x) => x + 1)} />
           </section>
         )}
         <dl className="mt-4 grid grid-cols-[7rem_1fr] gap-x-3 gap-y-1.5 text-sm">
@@ -470,6 +500,58 @@ export function budgetLogText(text: string): string {
 function lastBudgetIndex(h: WiredHistoryEntry[]): number {
   for (let i = h.length - 1; i >= 0; i--) if (h[i].kind === "예산") return i;
   return -1;
+}
+
+/**
+ * 4차: 이전에 약정갱신 번호로 저장된 GTT → 순신규 번호로 변경 (기존 상품 행 수정).
+ * 화면 안에서 한 번 더 확인 (브라우저 확인창 사용 안 함). 고객·예산·개통 예정일·점장관리·충청·그외는 그대로.
+ */
+export function RetypePanel({ sale, onDone }: { sale: WiredSale; onDone?: () => void }) {
+  const lines = retypeLines(sale);
+  const [step, setStep] = useState<"idle" | "confirm" | "busy">("idle");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  if (lines.length === 0 && !msg) return null;
+  async function run() {
+    setStep("busy");
+    const r = await changeWired({ op: "lineRetype", id: sale.id, version: sale.version, lines: lines.map((l) => ({ id: l.id, version: l.version })) });
+    setStep("idle");
+    if (r.ok) {
+      putWiredSale(r.sale);
+      const now = r.sale.lines.filter((l) => lines.some((x) => x.id === l.id)).map((l) => `${l.product} ${l.saleType} No.${l.no}`);
+      setMsg({ ok: true, text: `바꿨습니다: ${now.join(", ")} (변경 전 번호는 이력에 남고 다시 발급되지 않습니다)` });
+      onDone?.();
+    } else setMsg({ ok: false, text: r.message });
+  }
+  return (
+    <div className="border-t border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+      {lines.length > 0 && (
+        <>
+          <p className="font-bold">GTT 판매번호 변경 필요 — GTT 는 재약정 상품이 아니라 순신규 번호로 분리합니다 (4차 이전 등록)</p>
+          <p className="mt-0.5">
+            {lines.map((l) => `GTT ${l.saleType} No.${l.no} (${l.month})`).join(", ")} → 순신규 다음 번호 (장표에서 그 달 순신규 번호를 확인해 겹치지 않게 부여)
+          </p>
+          <p className="mt-0.5 text-[11px]">접수·고객정보·요금제·예산·개통 예정일·개통 완료 상태·점장관리·충청·그외는 그대로입니다. 인터넷·TV 번호도 그대로입니다.</p>
+          {step === "idle" && (
+            <button type="button" onClick={() => setStep("confirm")} className="mt-1.5 rounded-lg border border-amber-400 bg-white px-2.5 py-1 font-semibold text-amber-900">
+              GTT 순신규 번호로 변경…
+            </button>
+          )}
+          {step !== "idle" && (
+            <span className="mt-1.5 inline-flex flex-wrap items-center gap-2">
+              <b>정말 바꿀까요?</b>
+              <button type="button" disabled={step === "busy"} onClick={() => void run()} className="rounded-lg bg-amber-600 px-2.5 py-1 font-semibold text-white disabled:opacity-50">
+                {step === "busy" ? "바꾸는 중…" : "변경 확인"}
+              </button>
+              <button type="button" disabled={step === "busy"} onClick={() => setStep("idle")} className="rounded-lg border border-line bg-white px-2.5 py-1 font-semibold text-ink-sub">
+                취소
+              </button>
+            </span>
+          )}
+        </>
+      )}
+      {msg && <p role="status" className={`mt-1 font-semibold ${msg.ok ? "text-emerald-700" : "text-rose-700"}`}>{msg.text}</p>}
+    </div>
+  );
 }
 
 /** 마지막 예산 수정을 되돌리기 (변경 전 값으로 다시 저장 — 되돌리기도 이력에 남음) */

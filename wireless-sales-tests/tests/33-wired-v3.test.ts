@@ -64,7 +64,7 @@ test("1·2·3·9) 12월 접수 약정갱신 인터넷·TV·GTT: 12월 조회에�
   const e = await env();
   const s = await add();
   assert.equal(s.receivedAt, "2026-12-01");
-  assert.deepEqual(s.lines.map((l) => `${l.saleType} No.${l.no} ${l.product} (${l.month})`), ["약정갱신 No.1 인터넷 (2026-12)", "약정갱신 No.2 TV (2026-12)", "약정갱신 No.3 GTT (2026-12)"]);
+  assert.deepEqual(s.lines.map((l) => `${l.saleType} No.${l.no} ${l.product} (${l.month})`), ["약정갱신 No.1 인터넷 (2026-12)", "약정갱신 No.2 TV (2026-12)", "순신규 No.1 GTT (2026-12)"]);
   const sales = await getSales();
   const dec = applyFilter(sales, { ...monthRange("2026-12"), seller: "" });
   const nov = applyFilter(sales, { ...monthRange("2026-11"), seller: "" });
@@ -81,7 +81,7 @@ test("4·5·8) 약정갱신 인터넷·TV·GTT: 실적 3건 유지, 개통관리
   const s = await add();
   const units = unitsOf(s);
   assert.equal(units.length, 3, "상품별 판매실적 3건");
-  assert.deepEqual(units.filter((u) => u.target).map((u) => `${u.line!.saleType} No.${u.line!.no} ${u.product}`), ["약정갱신 No.3 GTT"], "개통관리에는 GTT No.3 한 건");
+  assert.deepEqual(units.filter((u) => u.target).map((u) => `${u.line!.saleType} No.${u.line!.no} ${u.product}`), ["순신규 No.1 GTT"], "개통관리에는 GTT 한 건 (4차: 순신규 번호)");
   const st = wiredStats(await getSales());
   assert.deepEqual([st.total.received, st.total.units, st.total.targets], [1, 3, 1]);
   assert.deepEqual(st.total.products, { 인터넷: 1, TV: 1, 추가TV: 0, GTT: 1 }, "인터넷·TV 실적 그대로");
