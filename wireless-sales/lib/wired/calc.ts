@@ -10,7 +10,8 @@ import { SALE_TYPES, WIRED_DONGPAN, WIRED_PRODUCTS, isOpenTarget, type SaleType,
  *   - 상품별 금액 배분 정보가 없으므로 예산을 상품에 나누지 않는다:
  *     확정예산 = 접수의 개통 대상 상품(순신규 전부·약정갱신 GTT)이 모두 개통 완료 / 하나라도 미완료면 예정예산
  *     (일부만 개통된 접수는 "일부 개통"으로 표시). 약정갱신 인터넷·TV 는 개통 대상이 아니라 확정 판단에 넣지 않음.
- *     GTT 없는 약정갱신(개통 대상 0개)은 확정 기준이 정해지지 않아 예정으로 둔다 — noOpenTarget() 으로 따로 표시.
+ *     GTT 없는 약정갱신(개통 대상 0개)은 점장이 [약정갱신 확정]으로 직접 확정해야 확정예산 (그 전엔 예정).
+ *     이 확정은 예산 확정용이라 실적의 "개통 완료"에는 세지 않는다.
  *   - 고객혜택번호·동판은 금액이 아니므로 계산에 넣지 않음
  *   - 예정예산 = 개통 완료 체크 안 된 판매 / 확정예산 = 개통 완료 체크된 판매 (겹치지 않음)
  *   - 무선 예산(lib/budget.ts 등)과 섞지 않는다 — 이 파일은 무선 판매를 받지 않는다.
@@ -80,7 +81,7 @@ export function unitsOf(s: WiredSale): WiredUnit[] {
   return s.products.map((p, i) => ({ key: `${s.id}#${i}`, sale: s, line: null, product: p, plan: "", opened: s.opened, target: true }));
 }
 
-/** 개통 대상 상품이 하나도 없는 접수 (GTT 없는 약정갱신) — 예산 확정 기준 미정, 예정으로 둠 */
+/** 개통 대상 상품이 하나도 없는 접수 (GTT 없는 약정갱신) — 예산은 점장 직접 확정 (renewConfirmed) */
 export function noOpenTarget(s: WiredSale): boolean {
   return s.lines.length > 0 && !s.lines.some((l) => isOpenTarget(l.saleType, l.product));
 }
@@ -179,7 +180,8 @@ const emptyRow = (): WiredStatsRow => ({ received: 0, opened: 0, units: 0, targe
 
 function add(row: WiredStatsRow, s: WiredSale) {
   row.received += 1;
-  if (s.opened) row.opened += 1;
+  // 약정갱신 직접 확정은 예산 확정일 뿐 신규 개통 완료가 아님 → 개통 완료 집계에서 제외
+  if (s.opened && !noOpenTarget(s)) row.opened += 1;
   for (const u of unitsOf(s)) {
     row.units += 1;
     row.products[u.product] += 1;

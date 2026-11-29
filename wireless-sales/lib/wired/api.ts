@@ -50,6 +50,7 @@ export async function registerWiredSales(items: { requestId: string; sale: Wired
 
 export type ChangeRequest =
   | { op: "open"; id: string; version: number; done: boolean }
+  | { op: "renewConfirm"; id: string; version: number; done: boolean }
   | { op: "lineOpen"; id: string; lineId: string; version: number; done: boolean }
   | { op: "schedule"; id: string; version: number; date: string }
   | { op: "memo"; id: string; version: number; status: MemoStatus }

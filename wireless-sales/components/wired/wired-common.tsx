@@ -120,9 +120,13 @@ export function PolicyNames({ sale }: { sale: Pick<WiredSale, "otherName" | "oth
 
 export function OpenBadge({ sale, today }: { sale: WiredSale; today: string }) {
   if (noOpenTarget(sale)) {
-    return (
-      <span title="약정갱신 인터넷·TV 는 새로 개통하는 상품이 아니라 개통관리 대상이 아닙니다. 예산 확정 기준은 정해지지 않아 예정예산으로 둡니다." className="inline-flex items-center rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-ink-sub ring-1 ring-zinc-200 ring-inset">
-        개통 대상 없음 (약정갱신)
+    return sale.renewConfirmed ? (
+      <span title={`점장 직접 확정 ${sale.renewConfirmedAt} — 예산 확정용 (신규 개통 완료 아님)`} className="inline-flex items-center rounded-md bg-violet-50 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-violet-800 ring-1 ring-violet-300 ring-inset">
+        약정갱신 확정
+      </span>
+    ) : (
+      <span title="약정갱신 인터넷·TV 는 개통관리 대상이 아닙니다. 유선 예산관리에서 [약정갱신 확정]으로 직접 확정합니다." className="inline-flex items-center rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-ink-sub ring-1 ring-zinc-200 ring-inset">
+        약정갱신 확정 대기
       </span>
     );
   }
@@ -400,10 +404,12 @@ export function SaleDetailDialog({ sale, today, onClose }: { sale: WiredSale; to
             </tbody>
           </table>
           <p className="px-3 py-1.5 text-[11px] text-ink-muted">
-            {sale.opened
+            {sale.opened && noOpenTarget(sale)
+              ? `약정갱신 점장 직접 확정 (${sale.renewConfirmedAt.slice(0, 16)}) → 확정예산 (신규 개통 완료 아님)`
+              : sale.opened
               ? "개통 대상 상품 모두 완료 → 확정예산"
               : noOpenTarget(sale)
-                ? "약정갱신(개통 대상 없음) → 확정 기준 미정, 예정예산으로 둠"
+                ? "약정갱신(개통 대상 없음) → 유선 예산관리에서 [약정갱신 확정] 전까지 예정예산"
                 : isPartlyOpened(sale)
                   ? "일부 상품만 개통 → 아직 예정예산 (상품별 금액 배분 정보가 없어 나누지 않음)"
                   : "개통 미완료 → 예정예산"} · 상품이 여러 개여도 이 금액은 한 번만 · 충청정책은 충청정책 관리에서 등록
@@ -413,7 +419,7 @@ export function SaleDetailDialog({ sale, today, onClose }: { sale: WiredSale; to
         <BudgetEditor sale={sale} onSaved={() => setSeq((n) => n + 1)} />
 
         <section aria-label="변경 이력" className="mt-4">
-          <p className="text-sm font-bold text-ink">변경 이력 (개통·예정일·점장관리·예산·충청)</p>
+          <p className="text-sm font-bold text-ink">변경 이력 (개통·예정일·점장관리·예산·충청·약정갱신 확정)</p>
           {historyError && <p className="mt-1 text-xs text-rose-600">이력을 불러오지 못했습니다: {historyError}</p>}
           {history && history.length === 0 && <p className="mt-1 text-xs text-ink-muted">아직 변경 이력이 없습니다.</p>}
           {history && history.length > 0 && (

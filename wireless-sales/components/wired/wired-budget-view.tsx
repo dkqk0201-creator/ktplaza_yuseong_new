@@ -2,7 +2,9 @@
 
 import { useMemo, useState } from "react";
 import { BUDGET_SCOPE_LABEL, applyFilter, inScope, isPartlyOpened, noOpenTarget, saleBudget, sumBudget, type BudgetScope } from "@/lib/wired/calc";
+import { changeWired } from "@/lib/wired/api";
 import type { WiredSale } from "@/lib/wired/types";
+import { putWiredSale } from "@/components/wired/use-wired-sales";
 import { EmptyBox, FilterChips } from "@/components/work-ui";
 import { OpenBadge, PeriodFilter, PolicyNames, SaleDetailDialog, SaleTypeBadge, SumTile, UnitList, WiredGate, lineText, md, signedWon, usePeriod, won } from "@/components/wired/wired-common";
 import { OtherPolicyTab, SpotPolicyTab } from "@/components/wired/wired-policy-views";
@@ -14,6 +16,7 @@ import { OtherPolicyTab, SpotPolicyTab } from "@/components/wired/wired-policy-v
  *   금액 칸을 누르면 그 금액이 들어 있는 판매만 아래 목록에.
  *   2차: 예산은 고객 접수 단위로 한 번만 (상품 3개여도 곱하지 않음), 모든 상품 개통 완료 → 확정.
  *        탭: 예산 현황 / 그외 정책 관리 / 충청정책 관리 (새 사이드바 메뉴 없이 이 화면 안에서)
+ *   3차: GTT 없는 약정갱신은 [약정갱신 확정]/[확정 해제] 로 점장이 직접 예산 확정 (신규 개통 완료로 세지 않음).
  */
 export function WiredBudgetView({ today }: { today: string }) {
   const [tab, setTab] = useState<"budget" | "other" | "spot">("budget");
@@ -48,17 +51,40 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
   const [scope, setScope] = useState<BudgetScope>("all");
   const [focus, setFocus] = useState<Focus>("all");
   const [openId, setOpenId] = useState<string | null>(null);
+  const [renewOnly, setRenewOnly] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const inPeriod = useMemo(() => applyFilter(sales, p.filter), [sales, p.filter]);
   const scoped = useMemo(() => inPeriod.filter((s) => inScope(s, scope)), [inPeriod, scope]);
   const t = sumBudget(scoped);
   const planned = sumBudget(inPeriod.filter((s) => !s.opened));
   const confirmed = sumBudget(inPeriod.filter((s) => s.opened));
   const partly = inPeriod.filter(isPartlyOpened).length;
-  const renewNoTarget = inPeriod.filter(noOpenTarget).length;
+  const renewAll = inPeriod.filter(noOpenTarget);
+  const renewWaiting = renewAll.filter((s) => !s.renewConfirmed);
   const rows = useMemo(
-    () => scoped.filter((s) => focus === "all" || saleBudget(s)[focus] > 0).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt) || a.createdAt.localeCompare(b.createdAt)),
-    [scoped, focus],
+    () =>
+      scoped
+        .filter((s) => (focus === "all" || saleBudget(s)[focus] > 0) && (!renewOnly || noOpenTarget(s)))
+        .sort((a, b) => a.receivedAt.localeCompare(b.receivedAt) || a.createdAt.localeCompare(b.createdAt)),
+    [scoped, focus, renewOnly],
   );
+
+  /** GTT 없는 약정갱신 예산 확정 / 해제 (점장 직접 — 신규 개통 완료로 세지 않음, 이력: 유선예산수정이력) */
+  async function renewConfirm(s: WiredSale, done: boolean) {
+    const b = saleBudget(s);
+    const q = done
+      ? `${s.customer} (약정갱신 ${s.products.join("·")})\n예산을 확정할까요?\n잔여 ${signedWon(b.remaining)} 이 예정예산 → 확정예산으로 이동합니다.\n(예산 확정용 — 신규 개통 완료로 세지 않습니다. 해제할 수 있고 이력에 남습니다.)`
+      : `${s.customer} 약정갱신 확정을 해제할까요?\n잔여 ${signedWon(b.remaining)} 이 확정예산 → 예정예산으로 돌아갑니다.`;
+    if (!window.confirm(q)) return;
+    setBusyId(s.id);
+    const r = await changeWired({ op: "renewConfirm", id: s.id, version: s.version, done });
+    setBusyId(null);
+    if (r.ok) {
+      putWiredSale(r.sale);
+      setMsg({ ok: true, text: `${s.customer}: ${done ? "약정갱신 확정 (확정예산)" : "약정갱신 확정 해제 (예정예산)"}` });
+    } else setMsg({ ok: false, text: r.message });
+  }
   const rowSum = sumBudget(rows);
   const detail = openId ? sales.find((s) => s.id === openId) : undefined;
   const pick = (f: Focus) => setFocus(focus === f ? "all" : f);
@@ -77,10 +103,19 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
           ]}
         />
         <span className="text-xs text-ink-muted">
-          예정 = 개통 완료 전 · 확정 = 고객의 개통 대상 상품 모두 개통 완료 (서로 겹치지 않음, 약정갱신은 GTT 만 개통 대상){partly > 0 && ` · 일부 상품만 개통된 ${partly}건은 예정에 포함`}
-          {renewNoTarget > 0 && <b className="ml-1 text-amber-700">· GTT 없는 약정갱신 {renewNoTarget}건은 확정 기준이 정해지지 않아 예정에 포함</b>}
+          예정 = 개통 완료 전 · 확정 = 고객의 개통 대상 상품 모두 개통 완료 또는 약정갱신 직접 확정 (서로 겹치지 않음, 약정갱신은 GTT 만 개통 대상){partly > 0 && ` · 일부 상품만 개통된 ${partly}건은 예정에 포함`}
         </span>
       </div>
+      {renewAll.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900">
+          <b>GTT 없는 약정갱신 {renewAll.length}건</b> — 개통관리 대상이 없어 점장이 [약정갱신 확정]으로 직접 확정합니다 (확정 전 = 예정예산).
+          <span>확정 대기 <b>{renewWaiting.length}건</b> · 확정 {renewAll.length - renewWaiting.length}건</span>
+          <button type="button" aria-pressed={renewOnly} onClick={() => setRenewOnly(!renewOnly)} className={`rounded-full px-2.5 py-0.5 font-semibold ring-1 ${renewOnly ? "bg-violet-700 text-white ring-violet-700" : "bg-white text-violet-800 ring-violet-300"}`}>
+            {renewOnly ? "전체 보기" : "약정갱신 확정 대상만 보기"}
+          </button>
+        </div>
+      )}
+      {msg && <p role={msg.ok ? "status" : "alert"} className={`mb-3 rounded-lg px-4 py-2 text-sm font-semibold ${msg.ok ? "border border-emerald-200 bg-emerald-50 text-emerald-800" : "border border-rose-200 bg-rose-50 text-rose-700"}`}>{msg.ok ? "✓ " : ""}{msg.text}</p>}
 
       <section aria-label="유선 예산 합계" className="mb-4">
         <div className="rounded-xl border border-brand/30 bg-white p-4">
@@ -137,7 +172,17 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
                     <td className="px-3 py-2.5 text-right whitespace-nowrap text-rose-600">−{won(s.benefit)}</td>
                     <td className="px-3 py-2.5 text-right whitespace-nowrap font-semibold">{signedWon(b.remaining)}</td>
                     <td className="px-3 py-2.5"><OpenBadge sale={s} today={today} /></td>
-                    <td className="px-3 py-2.5">
+                    <td className="px-3 py-2.5 whitespace-nowrap">
+                      {noOpenTarget(s) &&
+                        (s.renewConfirmed ? (
+                          <button type="button" disabled={busyId === s.id} onClick={() => void renewConfirm(s, false)} className="mr-1 rounded border border-violet-300 px-2 py-1 text-xs font-semibold text-violet-800">
+                            확정 해제
+                          </button>
+                        ) : (
+                          <button type="button" disabled={busyId === s.id} onClick={() => void renewConfirm(s, true)} className="mr-1 rounded bg-violet-700 px-2 py-1 text-xs font-semibold text-white">
+                            약정갱신 확정
+                          </button>
+                        ))}
                       <button type="button" onClick={() => setOpenId(s.id)} className="rounded border border-line px-2 py-1 text-xs font-semibold text-ink-sub whitespace-nowrap">
                         구성·수정
                       </button>

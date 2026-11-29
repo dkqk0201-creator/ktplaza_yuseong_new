@@ -141,3 +141,63 @@ test("10) 1차(상품 행 없음) 기록은 기존 규칙 그대로, 무선 장�
   assert.equal(JSON.stringify(e.ss.month().rows), e.wirelessBefore, "무선장표 그대로");
   assert.equal(JSON.stringify(calculateBudget(await list())), e.wirelessBudget, "무선 예산 그대로");
 });
+
+/* ── C안: GTT 없는 약정갱신 점장 직접 확정 ── */
+import { GET as historyGET } from "@/app/api/wired/history/route";
+
+test("C안) GTT 없는 약정갱신: [약정갱신 확정] → 확정예산, 해제 → 예정, 이력, 신규 개통 완료로 안 셈", async () => {
+  const e = await env();
+  const s = await add({ 고객명: "순수약정C", 접속번호: "0420009101", 상품명: "인터넷, TV", 요금제: "에센스, 모든지" });
+  assert.deepEqual([s.opened, s.renewConfirmed], [false, false], "확정 전 = 예정");
+  const r = await change({ op: "renewConfirm", id: s.id, version: 1, done: true });
+  assert.equal(r.status, 200, JSON.stringify(r));
+  const c = r.sale as WiredSale;
+  assert.deepEqual([c.opened, c.renewConfirmed, c.renewConfirmedBy], [true, true, "관리자"]);
+  assert.ok(c.renewConfirmedAt.length > 0);
+  assert.ok(c.lines.every((l) => !l.opened), "상품 행은 그대로 (개통 완료 아님)");
+  let sales = await getSales();
+  assert.equal(sumBudget(sales.filter((x) => x.opened)).remaining, -50000, "확정예산으로 이동");
+  const st = wiredStats(sales);
+  assert.deepEqual([st.total.opened, st.total.openedUnits, st.total.targets, st.total.units], [0, 0, 0, 2], "개통 완료 집계에 안 들어감, 실적 2건 그대로");
+  // 같은 상태로 다시 = 거부, 옛 버전 = 충돌
+  assert.equal((await change({ op: "renewConfirm", id: s.id, version: 2, done: true })).status, 409);
+  assert.equal((await change({ op: "renewConfirm", id: s.id, version: 1, done: false })).status, 409);
+  const u = await change({ op: "renewConfirm", id: s.id, version: 2, done: false });
+  assert.equal(u.status, 200);
+  assert.deepEqual([(u.sale as WiredSale).opened, (u.sale as WiredSale).renewConfirmed], [false, false]);
+  sales = await getSales();
+  assert.equal(sumBudget(sales.filter((x) => !x.opened)).remaining, -50000, "다시 예정예산");
+  const h = await json(await historyGET(authed(`/api/wired/history?id=${s.id}`)));
+  assert.deepEqual(
+    (h.history as { kind: string; action: string; before: string; after: string }[]).map((x) => [x.kind, x.action, x.before.slice(0, 2), x.after]),
+    [["예산확정", "약정갱신 확정", "예정", "확정"], ["예산확정", "약정갱신 확정 해제", "확정", "예정"]],
+  );
+  assert.equal(JSON.stringify(e.ss.month().rows), e.wirelessBefore, "무선장표 그대로");
+});
+
+test("C안) 직접 확정은 GTT 없는 약정갱신만 — 순신규·약정갱신+GTT 는 거부 (개통관리에서 확정)", async () => {
+  await env();
+  const withGtt = await add({ 고객명: "약정GTT", 접속번호: "0420009102" });
+  const newSale = await add({ 판매구분: "순신규", 고객명: "순신규C", 접속번호: "0420009103" });
+  for (const s of [withGtt, newSale]) {
+    const r = await change({ op: "renewConfirm", id: s.id, version: 1, done: true });
+    assert.equal(r.status, 409, JSON.stringify(r));
+    assert.match(String(r.message), /GTT 없는 약정갱신/);
+  }
+  assert.equal((await change({ op: "renewConfirm", id: withGtt.id, version: 1 })).status, 400, "확정 여부 없음");
+  assert.ok((await getSales()).every((s) => !s.opened && !s.renewConfirmed));
+});
+
+import { parseWiredSale } from "@/lib/wired/types";
+test("호환) 확정 칸이 없는 이전 Apps Script 응답도 읽음 (확정 안 됨으로)", async () => {
+  await env();
+  const s = await add({ 고객명: "호환확인", 접속번호: "0420009104", 상품명: "인터넷, TV", 요금제: "에센스, 모든지" });
+  const raw = JSON.parse(JSON.stringify(s)) as Record<string, unknown>;
+  delete raw.renewConfirmed;
+  delete raw.renewConfirmedAt;
+  delete raw.renewConfirmedBy;
+  raw.opened = true; // 이전 규칙의 접수 opened 값이 와도 화면 규칙으로 다시 계산
+  const p = parseWiredSale(raw)!;
+  assert.ok(p);
+  assert.deepEqual([p.renewConfirmed, p.opened], [false, false]);
+});

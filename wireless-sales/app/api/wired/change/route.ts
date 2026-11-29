@@ -7,6 +7,7 @@ import { AMOUNT_MAX, MEMO_STATUSES, WIRED_ID_RE, WIRED_LINE_ID_RE, isValidDate, 
  * 유선 판매 변경 (관리자 로그인 필요). 화면에서 본 version 과 장표 version 이 같을 때만 바꾼다 (동시 수정 충돌 방지).
  *   { op: "lineOpen", id, lineId, version, done }     상품 1개 개통 완료 체크 / 해제 (version = 상품 행 버전, 이력: 유선개통이력)
  *   { op: "open", id, version, done }                 1차 이전 등록(상품 행 없음) 개통 완료 체크 / 해제
+ *   { op: "renewConfirm", id, version, done }         GTT 없는 약정갱신 예산 확정 / 해제 (점장 직접, 이력: 유선예산수정이력)
  *   { op: "schedule", id, version, date }             개통 예정일 변경 (이력: 유선개통이력)
  *   { op: "memo", id, version, status }               점장관리 상태 (이력: 유선점장관리이력)
  *   { op: "budget", id, version, kos, otherName, other, benefit, reason? }  확보·그외(정책명 여러 개)·고객혜택 (이력: 유선예산수정이력)
@@ -23,6 +24,9 @@ function parseChange(o: Record<string, unknown>): WiredChange | string {
     case "open":
       if (typeof o.done !== "boolean") return "완료 여부가 없습니다.";
       return { op: "open", ...base, done: o.done };
+    case "renewConfirm":
+      if (typeof o.done !== "boolean") return "확정 여부가 없습니다.";
+      return { op: "renewConfirm", ...base, done: o.done };
     case "lineOpen":
       if (typeof o.lineId !== "string" || !WIRED_LINE_ID_RE.test(o.lineId)) return "상품 판매 ID 가 올바르지 않습니다.";
       if (typeof o.done !== "boolean") return "완료 여부가 없습니다.";

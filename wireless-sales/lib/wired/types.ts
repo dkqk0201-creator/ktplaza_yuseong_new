@@ -101,7 +101,7 @@ export interface WiredSale {
   /** 점장관리 원문 (자르거나 바꾸지 않음) */
   memo: string;
   /** 개통 완료 — 상품 행이 있으면 "개통 대상 상품(순신규 전부·약정갱신 GTT)이 모두 완료"일 때만 true (예산 확정 기준),
-   *  개통 대상이 없는 약정갱신은 false (확정 기준 미정 → 예정), 이전 등록은 접수 단위 체크 */
+   *  개통 대상이 없는 약정갱신은 점장 직접 확정(renewConfirmed)일 때만 true, 이전 등록은 접수 단위 체크 */
   opened: boolean;
   openedAt: string;
   openedBy: string;
@@ -116,6 +116,10 @@ export interface WiredSale {
   lines: WiredLine[];
   /** 점장이 등록한 충청정책 (유선충청내역) — 예산의 충청 = spot(보고 금액) + 이 합계 */
   spotEntries: WiredSpotEntry[];
+  /** GTT 없는 약정갱신의 점장 직접 예산 확정 (3차 C안). 신규 개통 완료로 세지 않음 */
+  renewConfirmed: boolean;
+  renewConfirmedAt: string;
+  renewConfirmedBy: string;
 }
 
 /** 등록 요청 (화면 → API → Apps Script) */
@@ -149,7 +153,7 @@ export interface WiredSaleInput {
 export interface WiredHistoryEntry {
   at: string;
   id: string;
-  kind: "개통" | "개통예정일" | "점장관리" | "예산" | "충청";
+  kind: "개통" | "개통예정일" | "점장관리" | "예산" | "충청" | "예산확정";
   action: string;
   before: string;
   after: string;
@@ -222,16 +226,33 @@ export function parseWiredSale(raw: unknown): WiredSale | null {
   }
   const ls = lines as WiredLine[];
   // 개통 완료(= 예산 확정) 판단은 화면 규칙으로 다시 계산: 개통 대상 상품(순신규 전부·약정갱신 GTT)이 모두 완료일 때.
-  // 개통 대상이 하나도 없는 접수(GTT 없는 약정갱신)는 확정 기준이 정해지지 않아 예정으로 둔다 (자동 확정하지 않음).
+  // 개통 대상이 하나도 없는 접수(GTT 없는 약정갱신)는 점장이 [약정갱신 확정]으로 직접 확정한 때만 확정 (자동 확정 안 함).
   let opened = o.opened;
   let openedAt = o.openedAt;
   let openedBy = o.openedBy;
+  // 점장 직접 확정 (GTT 없는 약정갱신). 이 값이 없는 이전 Apps Script 응답이면 "확정 안 됨"
+  let renewConfirmed = o.renewConfirmed === true;
+  let renewConfirmedAt = isStr(o.renewConfirmedAt, 40) ? o.renewConfirmedAt : "";
+  let renewConfirmedBy = isStr(o.renewConfirmedBy, 40) ? o.renewConfirmedBy : "";
   if (ls.length > 0) {
     const targets = ls.filter((l) => isOpenTarget(l.saleType, l.product));
-    opened = targets.length > 0 && targets.every((l) => l.opened);
-    const last = opened ? [...targets].sort((a, b) => b.openedAt.localeCompare(a.openedAt))[0] : null;
-    openedAt = last ? last.openedAt : "";
-    openedBy = last ? last.openedBy : "";
+    if (targets.length === 0) {
+      opened = renewConfirmed;
+      openedAt = renewConfirmed ? renewConfirmedAt : "";
+      openedBy = renewConfirmed ? renewConfirmedBy : "";
+    } else {
+      renewConfirmed = false;
+      renewConfirmedAt = "";
+      renewConfirmedBy = "";
+      opened = targets.every((l) => l.opened);
+      const last = opened ? [...targets].sort((a, b) => b.openedAt.localeCompare(a.openedAt))[0] : null;
+      openedAt = last ? last.openedAt : "";
+      openedBy = last ? last.openedBy : "";
+    }
+  } else {
+    renewConfirmed = false;
+    renewConfirmedAt = "";
+    renewConfirmedBy = "";
   }
   return {
     id: o.id, createdAt: o.createdAt, customer: o.customer, line: o.line, seller: o.seller,
@@ -241,6 +262,7 @@ export function parseWiredSale(raw: unknown): WiredSale | null {
     openedBy, memoStatus: o.memoStatus as MemoStatus, memoUpdatedAt: o.memoUpdatedAt,
     updatedAt: o.updatedAt, version: o.version,
     saleType: o.saleType as SaleType | "", lines: ls, spotEntries: spotEntries as WiredSpotEntry[],
+    renewConfirmed, renewConfirmedAt, renewConfirmedBy,
   };
 }
 
@@ -248,7 +270,7 @@ export function parseWiredHistory(raw: unknown): WiredHistoryEntry | null {
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
   if (!isStr(o.at, 40) || !isStr(o.id, 60) || !isStr(o.action, 40) || !isStr(o.before, 1000) || !isStr(o.after, 1000) || !isStr(o.by, 40)) return null;
-  if (o.kind !== "개통" && o.kind !== "개통예정일" && o.kind !== "점장관리" && o.kind !== "예산" && o.kind !== "충청") return null;
+  if (o.kind !== "개통" && o.kind !== "개통예정일" && o.kind !== "점장관리" && o.kind !== "예산" && o.kind !== "충청" && o.kind !== "예산확정") return null;
   return { at: o.at, id: o.id, kind: o.kind, action: o.action, before: o.before, after: o.after, by: o.by };
 }
 

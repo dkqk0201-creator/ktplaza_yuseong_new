@@ -23,6 +23,8 @@
  *   op "create"   { requestId, sale(saleType·products·plans …), by } → { sale, duplicate }  (접수 1행 + 상품 행)
  *   op "lineOpen" { lineId, version, done: true|false, by } → { sale }   상품 1개 개통 완료/해제
  *   op "open"     { id, version, done: true|false, by } → { sale }       1차 이전 등록(상품 행 없음)만
+ *   op "renewConfirm" { id, version, done, by } → { sale }  3차: GTT 없는 약정갱신 접수의 예산 확정/해제 (점장 직접).
+ *                        접수 행의 개통완료·일시·처리자 칸에 저장 (상품 행은 그대로 — 신규 개통 완료로 세지 않음), 이력: 유선예산수정이력
  *   op "spotAdd"    { batchId, spotNo, amount, targets: [판매ID…], by } → { sales, added, skipped }  충청 일괄등록 (같은 번호 중복 제외)
  *   op "spotCancel" { entryIds: [...] | batchId, by } → { sales, cancelled }  충청 등록 취소(되돌리기)
  *   op "schedule" { id, version, date, by } → { sale }
@@ -113,7 +115,7 @@ function kwHandle_(body) {
   }
   if (op === "list") return kwList_(ss);
   if (op === "history") return kwHistory_(ss, body);
-  if (["create", "open", "lineOpen", "schedule", "memo", "budget", "spotAdd", "spotCancel"].indexOf(op) < 0) return { ok: false, message: "알 수 없는 유선 작업입니다." };
+  if (["create", "open", "lineOpen", "renewConfirm", "schedule", "memo", "budget", "spotAdd", "spotCancel"].indexOf(op) < 0) return { ok: false, message: "알 수 없는 유선 작업입니다." };
 
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) return { ok: false, message: "다른 저장이 진행 중입니다. 잠시 후 다시 시도해 주세요.", busy: true };
@@ -363,7 +365,16 @@ function kwAttachments_(ss) {
   return out;
 }
 
-/** 접수에 상품 행·충청을 붙이고, 상품 행이 있으면 개통 완료 = 모든 상품 완료 (예산 확정 기준) */
+/** 개통관리 대상 (3차): 순신규는 모든 상품, 약정갱신은 GTT 만 (약정갱신 인터넷·TV 는 재약정) */
+function kwIsOpenTarget_(saleType, product) {
+  return saleType === "순신규" || product === "GTT";
+}
+
+/**
+ * 접수에 상품 행·충청을 붙이고 예산 확정(opened) 판단:
+ *   상품 행이 있으면 개통 대상 상품이 모두 개통 완료일 때 확정.
+ *   개통 대상이 없는 접수(GTT 없는 약정갱신)는 점장이 직접 확정한 것(접수 행 개통완료 칸 = renewConfirmed)만 확정.
+ */
 function kwAttach_(sale, att) {
   var lines = (att.lines[sale.id] || []).slice().sort(function (a, b) { return a.no - b.no; });
   sale.lines = lines.map(function (l) {
@@ -372,17 +383,34 @@ function kwAttach_(sale, att) {
   sale.spotEntries = (att.spots[sale.id] || []).map(function (e) {
     return { id: e.id, spotNo: e.spotNo, amount: e.amount, batchId: e.batchId, createdAt: e.createdAt };
   });
+  // 접수 행의 개통완료 칸 (상품 행이 있는 접수에서는 "약정갱신 확정" 표시로만 쓴다)
+  sale.renewConfirmed = sale.lines.length > 0 && sale.opened;
+  sale.renewConfirmedAt = sale.renewConfirmed ? sale.openedAt : "";
+  sale.renewConfirmedBy = sale.renewConfirmed ? sale.openedBy : "";
   if (sale.lines.length > 0) {
+    var targets = 0;
     var all = true;
     var lastAt = "";
     var lastBy = "";
     for (var i = 0; i < sale.lines.length; i++) {
-      if (!sale.lines[i].opened) all = false;
-      else if (sale.lines[i].openedAt >= lastAt) { lastAt = sale.lines[i].openedAt; lastBy = sale.lines[i].openedBy; }
+      var l = sale.lines[i];
+      if (!kwIsOpenTarget_(l.saleType, l.product)) continue;
+      targets++;
+      if (!l.opened) all = false;
+      else if (l.openedAt >= lastAt) { lastAt = l.openedAt; lastBy = l.openedBy; }
     }
-    sale.opened = all;
-    sale.openedAt = all ? lastAt : "";
-    sale.openedBy = all ? lastBy : "";
+    if (targets === 0) {
+      sale.opened = sale.renewConfirmed;
+      sale.openedAt = sale.renewConfirmedAt;
+      sale.openedBy = sale.renewConfirmedBy;
+    } else {
+      sale.renewConfirmed = false;
+      sale.renewConfirmedAt = "";
+      sale.renewConfirmedBy = "";
+      sale.opened = all;
+      sale.openedAt = all ? lastAt : "";
+      sale.openedBy = all ? lastBy : "";
+    }
   }
   return sale;
 }
@@ -726,6 +754,17 @@ function kwChange_(ss, body) {
     setText("개통처리자", body.done ? by : "");
     kwLog_(ss, KW_OPEN_LOG, body.id, body.done ? "개통 완료" : "개통 완료 해제",
       cur.opened ? "완료 (" + cur.openedAt + ")" : "미완료", body.done ? "완료" : "미완료", by);
+  } else if (op === "renewConfirm") {
+    if (typeof body.done !== "boolean") return { ok: false, message: "확정 여부가 없습니다." };
+    var hasTarget = false;
+    for (var t = 0; t < cur.lines.length; t++) if (kwIsOpenTarget_(cur.lines[t].saleType, cur.lines[t].product)) hasTarget = true;
+    if (cur.saleType !== "약정갱신" || cur.lines.length === 0 || hasTarget) return { ok: false, message: "GTT 없는 약정갱신 접수만 직접 확정할 수 있습니다 (그 외는 개통관리에서 개통 완료로 확정)." };
+    if (cur.renewConfirmed === body.done) return { ok: false, message: body.done ? "이미 확정된 약정갱신입니다." : "이미 확정 전(예정) 상태입니다." };
+    setText("개통완료", body.done ? "Y" : "N");
+    setText("개통완료일시", body.done ? now : "");
+    setText("개통처리자", body.done ? by : "");
+    kwLog_(ss, KW_BUDGET_LOG, body.id, body.done ? "약정갱신 확정" : "약정갱신 확정 해제",
+      cur.renewConfirmed ? "확정 (" + cur.renewConfirmedAt + ")" : "예정", body.done ? "확정" : "예정", by);
   } else if (op === "schedule") {
     if (!kwIsDate_(body.date)) return { ok: false, message: "개통 예정일을 확인해 주세요." };
     if (body.date < cur.receivedAt) return { ok: false, message: "개통 예정일이 접수일보다 앞섭니다." };
@@ -781,7 +820,7 @@ function kwHistory_(ss, body) {
       out.push({
         at: kwStamp_(rows[i][0]),
         id: body.id,
-        kind: kinds[k][1] === "개통" && action === "개통 예정일 변경" ? "개통예정일" : kinds[k][1] === "예산" && action.indexOf("충청") === 0 ? "충청" : kinds[k][1],
+        kind: kinds[k][1] === "개통" && action === "개통 예정일 변경" ? "개통예정일" : kinds[k][1] === "예산" && action.indexOf("충청") === 0 ? "충청" : kinds[k][1] === "예산" && action.indexOf("약정갱신") === 0 ? "예산확정" : kinds[k][1],
         action: action,
         before: kwText_(rows[i][3]).slice(0, 1000),
         after: kwText_(rows[i][4]).slice(0, 1000),
