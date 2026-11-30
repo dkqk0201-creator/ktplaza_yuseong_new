@@ -383,6 +383,7 @@ function DeletedRow({ d, open, onToggle }: { d: WiredDeletedSale; open: boolean;
   const [impact, setImpact] = useState<Record<string, unknown> | null>(null);
   const [requestId, setRequestId] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const busy = useRef(false);
   async function toggle() {
     onToggle();
     if (!open && !history) {
@@ -404,10 +405,12 @@ function DeletedRow({ d, open, onToggle }: { d: WiredDeletedSale; open: boolean;
     setStep("confirm");
   }
   async function run() {
-    if (step === "saving") return;
+    if (step === "saving" || busy.current) return;
+    busy.current = true;
     setStep("saving");
     const r = await editWired({ op: "restore", requestId, id: s.id, version: s.version, dryRun: false });
     if (!r.ok) {
+      busy.current = false;
       setStep("confirm");
       return setMsg({ ok: false, text: r.message });
     }
@@ -460,14 +463,18 @@ export function IncompleteOpsBanner({ ops, sales }: { ops: WiredIncompleteOp[]; 
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const running = useRef(false);
   if (ops.length === 0) return null;
   async function revert(opId: string) {
+    if (running.current) return;
+    running.current = true;
     setBusy(opId);
     const r = await editWired({ op: "journalRevert", opId });
     setBusy(null);
     setConfirm(null);
     setMsg(r.message);
     await loadWiredSales(true);
+    running.current = false;
   }
   return (
     <div role="alert" className="mb-3 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900">
