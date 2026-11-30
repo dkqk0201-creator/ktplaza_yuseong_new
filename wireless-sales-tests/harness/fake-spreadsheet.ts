@@ -73,6 +73,10 @@ export class FakeSheet {
     return 0;
   }
   getMaxColumns() { return this.width; }
+  /** 시트 전체 행 수 (실제 구글 시트 기본 1000행) */
+  maxRows = 1000;
+  getMaxRows() { return Math.max(this.maxRows, this.rows.length); }
+  insertRowsAfter(after: number, howMany: number) { this.maxRows = Math.max(this.maxRows, after + howMany); this.writes.push(`insertRowsAfter ${after} ${howMany}`); }
   hideSheet() { this.hidden = true; }
   isSheetHidden() { return this.hidden; }
   setFrozenRows(n: number) { this.frozen = n; }
@@ -106,6 +110,17 @@ export class FakeSheet {
       clearContent: () => { mark("clearContent"); each((rr, cc) => { const cell = sheet.peek(rr, cc); if (cell) { cell.value = ""; cell.formula = ""; } }); return range; },
       clearNote: () => { mark("clearNote"); each((rr, cc) => { const cell = sheet.peek(rr, cc); if (cell) cell.note = ""; }); return range; },
       setNumberFormat: (f: string) => { each((rr, cc) => { sheet.cell(rr, cc).format = f; }); return range; },
+      /** 서식만 복사 (PASTE_FORMAT): 원본 범위 서식을 대상 범위에 반복해서 붙임 */
+      copyTo: (dest: { __sheet: FakeSheet; __r: number; __c: number; __nr: number; __nc: number }, type: string) => {
+        if (type !== "PASTE_FORMAT") throw new Error("copyTo: 서식 복사만 흉내 냄");
+        mark("copyFormat");
+        for (let i = 0; i < dest.__nr; i++) for (let j = 0; j < dest.__nc; j++) {
+          const src = sheet.peek(r + (i % nr), c + (j % nc));
+          dest.__sheet.cell(dest.__r + i, dest.__c + j).format = src?.format ?? "";
+        }
+        return range;
+      },
+      __sheet: sheet, __r: r, __c: c, __nr: nr, __nc: nc,
     };
     return range;
   }

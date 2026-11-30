@@ -72,6 +72,77 @@ function wsWithRowFormulas_(cells, rowNumber) {
   return out;
 }
 
+/* 판매 자리 자동 확장 (2026-11-30) */
+
+var WS_GROW_MAX_ROWS = 60; // 한 번에 덧붙이는 최대 행 수 (저장 1회 최대 30건 + 여유)
+
+/**
+ * 빈 판매 자리가 needed 건보다 적으면, 마지막 판매 자리 바로 아래에 모자란 만큼 빈 판매 자리를 만든다.
+ *   - 새 자리 모양 = 양식의 빈 판매 행과 같음: B열 No.(이어지는 번호, 저장 후 다시 매김), N·U열 "-", 나머지 빈칸
+ *   - 서식(테두리·글꼴·날짜 표시 등)은 마지막 판매 자리 행의 서식을 그대로 복사 (값·수식·메모는 복사하지 않음)
+ *   - 덧붙일 행(A~AL)에 무엇이라도 적혀 있으면 덮어쓰지 않고 멈춘다 (점장 확인 필요)
+ *   - 시트 행 수가 모자라면 시트 맨 아래에 행을 추가한다. 다른 행·다른 시트는 건드리지 않는다
+ * all: 9행부터 읽은 값. 반환 { added: 덧붙인 행 수, error?: 문구 }
+ */
+function wsGrowSaleSlots_(sheet, all, tz, needed) {
+  if (!needed) return { added: 0 };
+  var lastSlot = wsLastSlotIndex_(all, tz);
+  if (lastSlot < 0) return { added: 0 }; // 판매 자리가 하나도 없는 시트는 확장하지 않는다 (양식 확인 필요)
+  var empty = 0;
+  for (var i = 0; i <= lastSlot; i++) if (wsIsEmptySale_(all[i])) empty++;
+  var add = needed - empty;
+  if (add <= 0) return { added: 0 };
+  if (add > WS_GROW_MAX_ROWS) add = WS_GROW_MAX_ROWS;
+
+  var top = WS_FIRST_ROW + lastSlot + 1; // 새 자리 첫 행
+  var lastNeeded = top + add - 1;
+  var maxRows = sheet.getMaxRows();
+  if (maxRows < lastNeeded) sheet.insertRowsAfter(maxRows, lastNeeded - maxRows);
+
+  // 덧붙일 행이 정말 비어 있는지 (A~AL 값·수식)
+  var target = sheet.getRange(top, 1, add, WS_COLUMN_COUNT);
+  var vals = target.getValues();
+  var fmls = target.getFormulas();
+  for (var r = 0; r < add; r++) {
+    for (var c = 0; c < WS_COLUMN_COUNT; c++) {
+      var v = vals[r][c];
+      if (fmls[r][c] !== "" || (v !== "" && v !== null && v !== undefined)) {
+        return {
+          added: 0,
+          error:
+            "장표에 빈 판매 행이 없고, 마지막 판매 행 아래 " + (top + r) +
+            "행에 다른 내용이 있어 판매 자리를 자동으로 늘리지 않았습니다. 장표를 확인해 주세요.",
+        };
+      }
+    }
+  }
+
+  // 서식: 마지막 판매 자리 행 → 새 행들 (서식만)
+  var source = sheet.getRange(WS_FIRST_ROW + lastSlot, 1, 1, WS_COLUMN_COUNT);
+  source.copyTo(target, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+
+  // 값: B열 이어지는 번호, N·U "-" (양식 빈 행 모양)
+  var lastNo = 0;
+  for (var k = lastSlot; k >= 0; k--) {
+    var n = Number(wsText_(all[k][WS_B_INDEX], tz));
+    if (n > 0) {
+      lastNo = n;
+      break;
+    }
+  }
+  var cells = [];
+  for (var a = 0; a < add; a++) {
+    var row = [];
+    for (var b = 0; b < WS_COLUMN_COUNT; b++) row.push("");
+    row[WS_B_INDEX] = lastNo + a + 1;
+    row[WS_N_INDEX] = "-";
+    row[WS_U_INDEX] = "-";
+    cells.push(row);
+  }
+  target.setValues(cells);
+  return { added: add };
+}
+
 /* B열 판매 No. 자동 번호 (update-handler.gs·delete-handler.gs 도 함께 사용) */
 
 /** 개통구분 UMNP 인지 (대소문자·공백 무시) */
@@ -210,6 +281,22 @@ function handleSaveRequest_(e) {
     var pre = wsPlanRequests_(sheet, all, allNotes, rows, body.links, tz);
     if (pre.error) return wsJson_({ ok: false, message: pre.error });
     var todo = pre.todo; // 새로 쓸 원래 index 목록
+
+    // 판매 자리가 모자라면 마지막 판매 자리 아래에 같은 모양의 빈 판매 자리를 덧붙인다 (2026-11-30, 103건 초과 대비)
+    var grown = wsGrowSaleSlots_(sheet, all, tz, todo.length);
+    if (grown.error) return wsJson_({ ok: false, message: grown.error });
+    if (grown.added > 0) {
+      SpreadsheetApp.flush();
+      lastRow = sheet.getLastRow();
+      range = sheet.getRange(WS_FIRST_ROW, 1, lastRow - WS_FIRST_ROW + 1, WS_COLUMN_COUNT);
+      all = range.getValues();
+      allFormulas = range.getFormulas();
+      try {
+        allNotes = allNotes ? range.getNotes() : null;
+      } catch (err) {
+        allNotes = null;
+      }
+    }
     var todoRows = todo.map(function (k) {
       return rows[k];
     });

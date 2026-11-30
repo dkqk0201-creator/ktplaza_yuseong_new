@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useSalesData } from "@/components/sales-data-provider";
 import { todayInKorea } from "@/lib/format";
+import { monthForSheet } from "@/lib/month-sheet";
 
 /* 판매 데이터 상태 표시: 월 선택 / 처음 불러오는 중 / 불러오기 실패 / 조회 시각·새로고침 */
 
@@ -13,9 +14,12 @@ function agoText(fetchedAt: number, now: number): string {
   return `${Math.floor(seconds / 60)}분 전 조회`;
 }
 
-/** "10월" → 연도를 붙인 "2026-10" (이번 달보다 뒤의 월은 작년으로 본다) */
+/** "10월" → 연도를 붙인 "2026-10" (이번 달보다 뒤의 월은 작년으로 본다 — lib/month-sheet.ts 와 같은 규칙) */
 export function sheetToYearMonth(sheet: string): string {
   const today = todayInKorea();
+  const ym = monthForSheet(sheet, today);
+  if (ym) return ym;
+  // 월 시트 이름이 아니면 예전과 같은 계산 (월 숫자만 읽음)
   const year = Number(today.slice(0, 4));
   const thisMonth = Number(today.slice(5, 7));
   const month = Number(sheet.replace("월", ""));
