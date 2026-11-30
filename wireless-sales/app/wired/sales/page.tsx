@@ -11,7 +11,7 @@ export default async function WiredSalesPage() {
   await connection();
   return (
     <>
-      <PageHeader title="유선 판매내역" description="유선 판매 전체 목록입니다. 고객을 누르면 예산 구성·변경 이력·예산 수정을 볼 수 있습니다." />
+      <PageHeader title="유선 판매내역" description="월별 유선 판매내역입니다. 고객을 누르면 상품별 판매·예산 구성·변경 이력을 볼 수 있습니다." />
       <WiredSalesView today={todayInKorea()} />
     </>
   );

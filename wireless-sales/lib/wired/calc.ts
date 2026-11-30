@@ -338,3 +338,100 @@ export function hasSpotNo(s: WiredSale, spotNo: string): boolean {
 
 /** "2026-12" → "2026년 12월" */
 export const monthLabel = (m: string) => `${m.slice(0, 4)}년 ${Number(m.slice(5, 7))}월`;
+
+/* ── 월별 판매내역 (2026-11-30) ── */
+/** "2026-12" 에서 delta 달 이동 ("2026-12", +1 → "2027-01") */
+export function shiftMonth(month: string, delta: number): string {
+  const [y, m] = month.split("-").map(Number);
+  const t = y * 12 + (m - 1) + delta;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`;
+}
+
+/** 월 선택 목록: 자료가 있는 달 + 이번 달 + 지금 고른 달 (최근 달이 위) */
+export function monthOptions(sales: readonly WiredSale[], today: string, selected: string): string[] {
+  const set = new Set(sales.map((s) => s.receivedAt.slice(0, 7)));
+  set.add(today.slice(0, 7));
+  set.add(selected);
+  return [...set].filter((m) => /^\d{4}-\d{2}$/.test(m)).sort().reverse();
+}
+
+/** 자료가 있는 달과 그 달 고객 접수 건수 (최근 달이 앞) */
+export function dataMonths(sales: readonly WiredSale[]): [string, number][] {
+  const m = new Map<string, number>();
+  for (const s of sales) m.set(s.receivedAt.slice(0, 7), (m.get(s.receivedAt.slice(0, 7)) ?? 0) + 1);
+  return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+}
+
+export interface MonthSummary {
+  /** 고객 접수 건수 (접수 1건 = 1) */
+  received: number;
+  /** 상품별 판매 합계 (상품 1개 = 1건, 추가TV 2대 = 2건) */
+  units: number;
+  /** 상품별 판매구분 기준 (GTT 는 약정갱신 보고여도 순신규) */
+  newUnits: number;
+  renewUnits: number;
+  /** 상품별 판매 건수 */
+  products: ProductCounts;
+}
+
+/** 판매내역 요약 — 유선 실적현황(wiredStats)과 같은 계산 (rows = 이미 월·판매자·상품·검색으로 거른 접수) */
+export function monthSummary(rows: readonly WiredSale[], saleType: WiredFilter["saleType"] = ""): MonthSummary {
+  const st = wiredStats(rows, saleType);
+  const by = (g: SaleTypeGroup) => st.bySaleType.find((x) => x.group === g)?.row.units ?? 0;
+  return { received: st.total.received, units: st.total.units, newUnits: by("순신규"), renewUnits: by("약정갱신"), products: { ...st.total.products } };
+}
+
+/* ── 유선 직원 실적관리 (2026-11-30) ── */
+export interface WiredStaffRow {
+  seller: string;
+  /** 고객 접수 건수 (접수 1건 = 1) */
+  received: number;
+  /** 전체 상품 판매 건수 (상품 1개 = 1건, 추가TV 2대 = 2건) */
+  units: number;
+  /** 상품별 판매구분 기준 순신규 / 약정갱신 / 이전 등록(구분 없음) 상품 건수 */
+  newUnits: number;
+  renewUnits: number;
+  legacyUnits: number;
+  /** 상품별 건수 (전체) */
+  products: ProductCounts;
+  /** 상품별 × 판매구분 */
+  newProducts: ProductCounts;
+  renewProducts: ProductCounts;
+}
+
+const emptyStaffRow = (seller: string): WiredStaffRow => ({
+  seller, received: 0, units: 0, newUnits: 0, renewUnits: 0, legacyUnits: 0,
+  products: zeroProducts(), newProducts: zeroProducts(), renewProducts: zeroProducts(),
+});
+
+function addStaff(row: WiredStaffRow, s: WiredSale) {
+  row.received += 1;
+  for (const u of unitsOf(s)) {
+    row.units += 1;
+    row.products[u.product] += 1;
+    const t = unitSaleType(u);
+    if (t === "순신규") { row.newUnits += 1; row.newProducts[u.product] += 1; }
+    else if (t === "약정갱신") { row.renewUnits += 1; row.renewProducts[u.product] += 1; }
+    else row.legacyUnits += 1;
+  }
+}
+
+/**
+ * 직원(판매자)별 유선 실적 — 유선 실적현황(wiredStats)과 같은 규칙:
+ *   고객 접수 = 접수 1건 1번, 상품 판매 = 상품 행마다 1건 (상품 행의 판매구분 — 약정갱신 보고의 GTT 는 순신규),
+ *   추가TV 는 대수만큼, 삭제된 판매는 목록(sales)에 오지 않으므로 제외. 무선 판매·목표·달성률은 다루지 않는다.
+ * sales = 이미 기간(월)으로 거른 유선 판매. 직원 순서 = 가나다 (판매자 없는 접수는 맨 뒤).
+ */
+export function wiredStaffPerformance(sales: readonly WiredSale[]): { rows: WiredStaffRow[]; total: WiredStaffRow } {
+  const NONE = "(판매자 없음)";
+  const map = new Map<string, WiredStaffRow>();
+  const total = emptyStaffRow("매장 전체");
+  for (const s of sales) {
+    const key = s.seller || NONE;
+    if (!map.has(key)) map.set(key, emptyStaffRow(key));
+    addStaff(map.get(key)!, s);
+    addStaff(total, s);
+  }
+  const rows = [...map.values()].sort((a, b) => (a.seller === NONE ? 1 : b.seller === NONE ? -1 : a.seller.localeCompare(b.seller, "ko")));
+  return { rows, total };
+}

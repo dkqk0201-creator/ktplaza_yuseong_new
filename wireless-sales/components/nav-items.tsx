@@ -166,6 +166,17 @@ export const WIRED_NAV_ITEMS: NavItem[] = [
     ),
   },
   {
+    href: "/wired/staff",
+    label: "유선 직원 실적관리",
+    icon: (
+      <svg {...iconProps}>
+        <circle cx="9" cy="8" r="3" />
+        <path d="M3.5 19c.7-3 2.8-4.6 5.5-4.6S13.8 16 14.5 19" />
+        <path d="M16 20v-5M19 20V10M22 20h-7" />
+      </svg>
+    ),
+  },
+  {
     href: "/wired/stats",
     label: "유선 실적현황",
     icon: (

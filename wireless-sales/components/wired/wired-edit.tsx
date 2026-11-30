@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { activeStaffNames } from "@/lib/data/staff-list";
 import { editWired, fetchWiredHistory, newRequestId } from "@/lib/wired/api";
 import { saleBudget, spotTotal } from "@/lib/wired/calc";
@@ -27,6 +27,8 @@ import { lineText, md, signedWon, won } from "@/components/wired/wired-common";
 
 /*
  * 5차: 유선 판매 수정 · 판매 삭제(소프트) · 삭제된 판매 보기·복구 · 끝나지 않은 작업 되돌리기.
+ * 2026-11-30: 판매 삭제는 확인 한 번·사유 입력 없음. 삭제된 판매 보기·복구 화면(DeletedSalesPanel)은 일반 판매내역에서 뺐다
+ *   (코드·Apps Script 복구 기능은 관리자 복구용으로 그대로 둠).
  * 확인은 모두 화면 안에서 한 번 더 (브라우저 확인창 사용 안 함). 저장 전 서버 미리보기(dryRun)로
  * 번호가 어떻게 바뀌는지·무엇이 바뀌는지 보여 주고, 같은 요청ID 로 저장 → 중복 클릭해도 한 번만 반영.
  */
@@ -274,41 +276,48 @@ function showVal(fieldName: string, v: string | number): string {
   return v === "" ? "(없음)" : String(v);
 }
 
-/* ── 판매 삭제 (소프트 — 2단계 확인) ── */
+/* ── 판매 삭제 (소프트 — 확인 한 번, 2026-11-30 간소화) ──
+ * [판매 삭제]를 누르면 이 창이 열리면서 삭제 가능 여부·영향(예산·연결된 정책)을 자동으로 확인하고(dryRun, 장표 변경 없음),
+ * "이 판매를 삭제할까요?" 한 번만 묻는다. 삭제 사유는 입력하지 않는다 (서버가 정해진 문구로 이력에 기록).
+ * 삭제는 소프트 삭제 그대로: 상태만 "삭제" → 판매내역·실적·예산·개통관리에서 빠지고 판매번호는 다시 발급하지 않음,
+ * 삭제 시각·작업 이력 자동 기록, 같은 요청 ID 로 중복 삭제 방지, 개통 완료·약정갱신 확정 건은 Apps Script 가 거부.
+ */
 export function SaleDeletePanel({ sale, onDone, onCancel }: { sale: WiredSale; onDone: (message: string) => void; onCancel: () => void }) {
-  const [reason, setReason] = useState("");
-  const [step, setStep] = useState<"form" | "checking" | "confirm" | "saving">("form");
+  const [step, setStep] = useState<"checking" | "confirm" | "blocked" | "saving">("checking");
   const [impact, setImpact] = useState<Record<string, unknown> | null>(null);
   const [requestId, setRequestId] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const busy = useRef(false);
+  const started = useRef(false);
   const b = saleBudget(sale);
-  async function check() {
-    if (!reason.trim()) return setErr("삭제 사유를 적어 주세요.");
-    setErr(null);
-    setStep("checking");
-    const rid = newRequestId();
-    const r = await editWired({ op: "delete", requestId: rid, id: sale.id, version: sale.version, reason: reason.trim(), dryRun: true });
-    if (!r.ok) {
-      setStep("form");
-      return setErr(r.message);
-    }
-    setImpact(r.impact);
-    setRequestId(rid);
-    setStep("confirm");
-  }
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void (async () => {
+      const rid = newRequestId();
+      const r = await editWired({ op: "delete", requestId: rid, id: sale.id, version: sale.version, dryRun: true });
+      if (!r.ok) {
+        setErr(r.message);
+        setStep("blocked");
+        return;
+      }
+      setImpact(r.impact);
+      setRequestId(rid);
+      setStep("confirm");
+    })();
+  }, [sale.id, sale.version]);
   async function run() {
-    if (step === "saving" || busy.current) return;
+    if (step !== "confirm" || busy.current) return;
     busy.current = true;
     setStep("saving");
-    const r = await editWired({ op: "delete", requestId, id: sale.id, version: sale.version, reason: reason.trim(), dryRun: false });
+    const r = await editWired({ op: "delete", requestId, id: sale.id, version: sale.version, dryRun: false });
     if (!r.ok) {
       busy.current = false;
       setStep("confirm");
       return setErr(r.message);
     }
     await loadWiredSales(true);
-    onDone("판매를 삭제했습니다. [삭제된 판매 보기]에서 복구할 수 있습니다.");
+    onDone("판매를 삭제했습니다.");
   }
   const spotN = Number(impact?.spotEntries ?? sale.spotEntries.length);
   return (
@@ -326,30 +335,22 @@ export function SaleDeletePanel({ sale, onDone, onCancel }: { sale: WiredSale; o
             <dd>
               {spotN > 0 && <span>충청정책 {spotN}건 {won(spotTotal(sale) - sale.spot)} </span>}
               {sale.other > 0 && <span>· 그외 {sale.otherName || "(정책명 없음)"} {won(sale.other)}</span>}
-              <span className="block text-[11px] text-ink-muted">등록 기록은 지우지 않고 보존합니다. 삭제하면 그외·충청 합계에서 빠지고, 복구하면 다시 한 번만 들어갑니다.</span>
+              <span className="block text-[11px] text-ink-muted">등록 기록은 지우지 않고 보존합니다. 삭제하면 그외·충청 합계에서 빠집니다.</span>
             </dd>
           </>
         )}
       </dl>
-      <p className="mt-2 text-[11px] text-ink-muted">장표에서 지우지 않고 "삭제" 상태로 바꿉니다. 판매내역·실적·개통관리·예산에서 빠지고, 판매번호는 다시 발급하지 않습니다.</p>
-      <label className="mt-2 block text-xs font-semibold text-ink-sub">
-        삭제 사유 (필수)
-        <input aria-label="삭제 사유" maxLength={200} disabled={step !== "form"} className={field} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="예: 중복 등록, 고객 취소" />
-      </label>
+      <p className="mt-2 text-[11px] text-ink-muted">장표에서 지우지 않고 &quot;삭제&quot; 상태로 바꿉니다. 판매내역·실적·개통관리·예산에서 빠지고, 판매번호는 다시 발급하지 않습니다.</p>
       {err && <p role="alert" className="mt-2 font-semibold text-rose-700">{err}</p>}
-      <div className="mt-3 flex flex-wrap gap-2">
-        {step === "form" || step === "checking" ? (
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {step === "checking" && <span className="text-ink-sub">삭제할 수 있는지 확인 중…</span>}
+        {(step === "confirm" || step === "saving") && (
           <>
-            <button type="button" className={danger} disabled={step === "checking"} onClick={() => void check()}>{step === "checking" ? "확인 중…" : "삭제 진행…"}</button>
-            <button type="button" className={btn} onClick={onCancel}>취소</button>
-          </>
-        ) : (
-          <>
-            <b className="self-center text-rose-800">정말 삭제할까요?</b>
-            <button type="button" className={danger} disabled={step === "saving"} onClick={() => void run()}>{step === "saving" ? "삭제 중…" : "삭제 확인"}</button>
-            <button type="button" className={btn} disabled={step === "saving"} onClick={() => setStep("form")}>취소</button>
+            <b className="text-rose-800">이 판매를 삭제할까요?</b>
+            <button type="button" className={danger} disabled={step === "saving"} onClick={() => void run()}>{step === "saving" ? "삭제 중…" : "삭제"}</button>
           </>
         )}
+        <button type="button" className={btn} disabled={step === "saving"} onClick={onCancel}>{step === "blocked" ? "닫기" : "취소"}</button>
       </div>
     </section>
   );

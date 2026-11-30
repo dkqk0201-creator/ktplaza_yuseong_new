@@ -9,10 +9,13 @@ import { WIRED_ID_RE, WIRED_LINE_ID_RE, WIRED_REQUEST_ID_RE, parseWiredInput, wi
  * 화면에서 버튼을 숨기는 것과 별개로 여기서 로그인·입력을 다시 확인하고, Apps Script 가 잠금 안에서
  * 버전(동시 수정)·요청ID(중복 클릭)·번호 충돌을 한 번 더 확인한다.
  *   { op: "edit", requestId, id, version, sale, lines: [{id|null, version}], sellerUnchanged?, dryRun? }
- *   { op: "delete", requestId, id, version, reason, dryRun? }     소프트 삭제 (상태만 "삭제")
+ *   { op: "delete", requestId, id, version, reason?, dryRun? }    소프트 삭제 (상태만 "삭제"). 사유가 없으면 WIRED_DELETE_DEFAULT_REASON
  *   { op: "restore", requestId, id, version, dryRun? }            삭제한 판매 복구
  *   { op: "journalRevert", opId }                                 끝나지 않은 작업을 변경 전으로 되돌림
  */
+
+/** 사유 입력 없이 삭제할 때 기록되는 문구 (작업 이력·삭제 기록에 남음) */
+const WIRED_DELETE_DEFAULT_REASON = "사유 입력 없음 (점장 삭제)";
 
 function parse(o: Record<string, unknown>): WiredEditRequest | string {
   if (o.op === "journalRevert") {
@@ -25,9 +28,10 @@ function parse(o: Record<string, unknown>): WiredEditRequest | string {
   const base = { requestId: o.requestId, id: o.id, version: o.version, dryRun: o.dryRun === true };
   switch (o.op) {
     case "delete": {
+      // 2026-11-30: 화면에서 삭제 사유 입력을 없앰 → 사유가 없으면 정해진 문구로 기록 (Apps Script 는 그대로 사유 1~200자 확인)
       const reason = typeof o.reason === "string" ? o.reason.trim() : "";
-      if (!reason || reason.length > 200) return "삭제 사유를 1~200자로 적어 주세요.";
-      return { op: "delete", ...base, reason };
+      if (reason.length > 200) return "삭제 사유는 200자까지 적을 수 있습니다.";
+      return { op: "delete", ...base, reason: reason || WIRED_DELETE_DEFAULT_REASON };
     }
     case "restore":
       return { op: "restore", ...base };

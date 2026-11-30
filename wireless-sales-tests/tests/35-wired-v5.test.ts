@@ -203,7 +203,8 @@ test("10·11·13) 삭제(2단계·사유)·실적/예산/개통/충청 제외 �
   const imp = dry.impact as { lines: string[]; spotEntries: number; spotAmount: number; remaining: number };
   assert.deepEqual([imp.lines.length, imp.spotEntries, imp.spotAmount, imp.remaining], [3, 1, 30000, 200000 + 50000 + 30000 - 300000]);
   assert.equal((await getSales()).length, 2, "미리보기는 삭제 안 함");
-  assert.equal((await edit({ op: "delete", requestId: rid(), id: s.id, version: cur.version, reason: "" })).status, 400, "사유 필수");
+  // 2026-11-30: 삭제 사유 입력은 없어짐 (빈 사유도 거부하지 않음 — 아래는 기존 화면처럼 사유를 보낸 경우). 사유 없는 삭제는 39-wired-month-staff 에서
+  assert.equal((await edit({ op: "delete", requestId: rid(), id: s.id, version: cur.version, reason: "x".repeat(201) })).status, 400, "사유 200자 초과는 거부");
   const d = await edit({ op: "delete", requestId: rid(), id: s.id, version: cur.version, reason: "중복 등록" });
   assert.equal(d.status, 200, JSON.stringify(d));
   const after = await all();

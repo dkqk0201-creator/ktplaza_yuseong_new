@@ -46,7 +46,7 @@ export async function fetchWiredSales(): Promise<
 /* ── 5차: 판매 수정·삭제·복구 ── */
 export type EditRequest =
   | { op: "edit"; requestId: string; id: string; version: number; sale: Omit<WiredSaleInput, "saleType"> & { saleType: WiredSaleInput["saleType"] | "" }; lines: { id: string | null; version: number }[]; sellerUnchanged: boolean; dryRun: boolean }
-  | { op: "delete"; requestId: string; id: string; version: number; reason: string; dryRun: boolean }
+  | { op: "delete"; requestId: string; id: string; version: number; reason?: string; dryRun: boolean }
   | { op: "restore"; requestId: string; id: string; version: number; dryRun: boolean }
   | { op: "journalRevert"; opId: string };
 
