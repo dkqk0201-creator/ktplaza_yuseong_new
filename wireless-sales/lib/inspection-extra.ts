@@ -1,0 +1,133 @@
+import { BENEFIT_SECURED_KEYS } from "@/lib/budget";
+import type { SheetSale } from "@/lib/sheet-record";
+import { SECURED_ITEMS } from "@/lib/staff-budget-detail";
+
+/*
+ * 무선 검수관리 — 모델명·요금제·정책 확보금액 표시와 추가 필터 (조회 전용, 2026-11-30).
+ *
+ * 정책 확보금액 = P + Q + R + S + T  (디초/삼초 · 애플매니아 · 2ND연계정책 · 그외(스팟제외) · 고객혜택)
+ *   - 예산관리 "고객혜택 확보금액"(lib/budget.ts BENEFIT_SECURED_KEYS)·직원 실적표 "고혜확보"와 같은 열, 같은 계산.
+ *   - 충청/스팟(O열)은 합계에 넣지 않는다 (예산관리에서도 따로 "스팟예산"). 화면에는 참고로만 따로 표시.
+ *   - N열(총 확보금액)은 O열까지 더한 장표 값이라 쓰지 않는다 (O 중복 방지).
+ *   - 사용금액(V~Y)·중고폰(Z~AB)·최종 잔액(AC)은 섞지 않는다.
+ *   - 빈칸·"-"·읽을 수 없는 글자는 0 (예산관리와 같음). 음수는 그대로.
+ * 장표를 바꾸지 않는다 (계산만). 화면은 components/inspection-view.tsx.
+ */
+
+/** 장표 열 순서(P→T)로 표시 */
+export const POLICY_ITEMS = [...SECURED_ITEMS].sort((a, b) => a.letter.localeCompare(b.letter));
+export type PolicyItemKey = (typeof POLICY_ITEMS)[number]["key"];
+
+// 예산관리 확보 열과 같은지 (어긋나면 금액이 달라지므로 바로 알 수 있게)
+if (
+  POLICY_ITEMS.length !== BENEFIT_SECURED_KEYS.length ||
+  !POLICY_ITEMS.every((it) => (BENEFIT_SECURED_KEYS as readonly string[]).includes(it.key))
+) {
+  throw new Error("검수관리 정책 확보 항목이 예산관리 확보 열과 다릅니다.");
+}
+
+export interface PolicySecured {
+  /** P+Q+R+S+T */
+  total: number;
+  items: { key: PolicyItemKey; letter: string; label: string; amount: number }[];
+  /** O열 충청/스팟 — 참고용, total 에 포함하지 않음 */
+  spot: number;
+}
+
+export function policySecured(sale: SheetSale): PolicySecured {
+  const items = POLICY_ITEMS.map((it) => ({ key: it.key, letter: it.letter, label: it.label, amount: sale[it.key] ?? 0 }));
+  return { total: items.reduce((t, x) => t + x.amount, 0), items, spot: sale.spot ?? 0 };
+}
+
+/* ── 필터 ─────────────────────────────────────────────── */
+
+/** 모델명·요금제가 빈칸인 판매를 고르는 값 */
+export const BLANK = "__blank__";
+
+export type SecuredPresence = "all" | "has" | "none";
+/** 정책 종류별 확보 유무: P~T 중 하나, 또는 O(충청/스팟, 참고) */
+export type PolicyKind = "" | PolicyItemKey | "spot";
+
+export interface InspectionExtraFilter {
+  /** "" = 전체, BLANK = 모델명 없음 */
+  model: string;
+  plan: string;
+  secured: SecuredPresence;
+  /** 정책 확보금액 범위 (원, 양 끝 포함). null = 제한 없음 */
+  min: number | null;
+  max: number | null;
+  kind: PolicyKind;
+}
+
+export const EMPTY_EXTRA_FILTER: InspectionExtraFilter = {
+  model: "",
+  plan: "",
+  secured: "all",
+  min: null,
+  max: null,
+  kind: "",
+};
+
+export function isExtraFilterActive(f: InspectionExtraFilter): boolean {
+  return Boolean(f.model || f.plan || f.secured !== "all" || f.min !== null || f.max !== null || f.kind);
+}
+
+const norm = (v: string) => v.replace(/\s+/g, " ").trim();
+
+function matchText(value: string, want: string): boolean {
+  if (!want) return true;
+  const v = norm(value);
+  return want === BLANK ? v === "" || v === "-" : v === want;
+}
+
+export function kindAmount(sale: SheetSale, kind: Exclude<PolicyKind, "">): number {
+  return kind === "spot" ? (sale.spot ?? 0) : (sale[kind] ?? 0);
+}
+
+/**
+ * 모든 조건을 동시에 만족하는지 (AND).
+ * 확보금액 있음 = P~T 합계가 0 이 아님 · 없음 = 0 원 (빈칸·"-" 포함).
+ * 정책 종류 = 그 열 금액이 0 이 아님.
+ */
+export function matchExtraFilter(sale: SheetSale, f: InspectionExtraFilter): boolean {
+  if (!matchText(sale.model, f.model)) return false;
+  if (!matchText(sale.plan, f.plan)) return false;
+  const total = policySecured(sale).total;
+  if (f.secured === "has" && total === 0) return false;
+  if (f.secured === "none" && total !== 0) return false;
+  if (f.min !== null && total < f.min) return false;
+  if (f.max !== null && total > f.max) return false;
+  if (f.kind && kindAmount(sale, f.kind) === 0) return false;
+  return true;
+}
+
+export interface TextOption {
+  value: string;
+  label: string;
+  count: number;
+}
+
+/** 선택한 월 실제 데이터에서 선택지 (많은 순 → 가나다), 빈칸은 맨 뒤 "(없음)" */
+export function textOptions(sales: readonly SheetSale[], field: "model" | "plan"): TextOption[] {
+  const counts = new Map<string, number>();
+  let blank = 0;
+  for (const s of sales) {
+    const v = norm(s[field]);
+    if (!v || v === "-") blank++;
+    else counts.set(v, (counts.get(v) ?? 0) + 1);
+  }
+  const out = [...counts]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ko"))
+    .map(([value, count]) => ({ value, label: value, count }));
+  if (blank) out.push({ value: BLANK, label: field === "model" ? "(모델명 없음)" : "(요금제 없음)", count: blank });
+  return out;
+}
+
+/** "100,000" · "10만" · "" → 숫자 (빈칸은 null, 읽을 수 없으면 undefined) */
+export function parseWonInput(text: string): number | null | undefined {
+  const t = text.replace(/[,\s원]/g, "");
+  if (!t) return null;
+  const man = /^(-?\d+(?:\.\d+)?)만$/.exec(t);
+  if (man) return Math.round(Number(man[1]) * 10000);
+  return /^-?\d+$/.test(t) ? Number(t) : undefined;
+}

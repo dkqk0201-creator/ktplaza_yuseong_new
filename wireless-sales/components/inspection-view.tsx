@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { SaleDetail } from "@/components/sale-detail";
 import {
   useFreshSalesData,
@@ -27,6 +27,21 @@ import {
 
 import { isReviewPending, type SaleReview } from "@/lib/inspection-review";
 import { DONGPAN_KINDS, dongpanCheckNeeded, dongpanKind, isDongpanKind, type DongpanKind } from "@/lib/dongpan";
+import { formatNumber } from "@/lib/format";
+import {
+  BLANK,
+  EMPTY_EXTRA_FILTER,
+  POLICY_ITEMS,
+  isExtraFilterActive,
+  matchExtraFilter,
+  parseWonInput,
+  policySecured,
+  textOptions,
+  type InspectionExtraFilter,
+  type PolicyKind,
+  type SecuredPresence,
+} from "@/lib/inspection-extra";
+import { fetchOtherNames } from "@/lib/policy-edit-api";
 
 export { inspectionStatus, type InspectionStatus }; // 예전 import 경로 유지
 
@@ -103,6 +118,33 @@ function InspectionList({
   const [filter, setFilter] = useState<ListFilter>("all");
   const [search, setSearch] = useState("");
   const [staff, setStaff] = useState("");
+  // 모델명·요금제·정책 확보금액 필터 (조회 전용 — 검수·수납 상태 필터와 함께 모두 만족하는 판매만)
+  const [extra, setExtra] = useState<InspectionExtraFilter>(EMPTY_EXTRA_FILTER);
+  const [minText, setMinText] = useState("");
+  const [maxText, setMaxText] = useState("");
+  // 정책 확보금액 세부 펼침 (PC 표) · 그외 정책명 (처음 펼칠 때 한 번만 읽기 전용 조회)
+  const [openRows, setOpenRows] = useState<ReadonlySet<number>>(new Set());
+  const [otherNames, setOtherNames] = useState<ReadonlyMap<number, string> | null>(null);
+  const [namesState, setNamesState] = useState<"idle" | "loading" | "ok" | "error">("idle");
+  const loadNames = () => {
+    if (namesState !== "idle") return;
+    setNamesState("loading");
+    void fetchOtherNames([sheet]).then((r) => {
+      if (r.ok) {
+        setOtherNames(new Map((r.names ?? []).filter((x) => x.sheet === sheet).map((x) => [x.row, x.name])));
+        setNamesState("ok");
+      } else setNamesState("error");
+    });
+  };
+  const toggleRow = (row: number) => {
+    loadNames();
+    setOpenRows((prev) => {
+      const next = new Set(prev);
+      if (next.has(row)) next.delete(row);
+      else next.add(row);
+      return next;
+    });
+  };
   const [selectedRow, setSelectedRow] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // 검수완료·수납완료로 장표 저장이 확인된 판매 (다시 읽기 전에도 목록·상단 숫자에 바로 반영)
@@ -134,14 +176,36 @@ function InspectionList({
     () => [...new Set(sales.map((s) => s.staff).filter(Boolean))].sort(),
     [sales],
   );
+  // 모델명·요금제 선택지: 선택한 월의 실제 판매 데이터
+  const modelOptions = useMemo(() => textOptions(sales, "model"), [sales]);
+  const planOptions = useMemo(() => textOptions(sales, "plan"), [sales]);
+  const minValue = parseWonInput(minText);
+  const maxValue = parseWonInput(maxText);
+  const rangeError =
+    minValue === undefined || maxValue === undefined
+      ? "금액은 숫자로 입력해 주세요 (예: 100000 또는 10만)."
+      : minValue !== null && maxValue !== null && minValue > maxValue
+        ? "최소금액이 최대금액보다 큽니다."
+        : "";
+  const appliedExtra: InspectionExtraFilter = {
+    ...extra,
+    min: rangeError ? null : (minValue ?? null),
+    max: rangeError ? null : (maxValue ?? null),
+  };
+  const extraActive = isExtraFilterActive(appliedExtra);
+  const resetExtra = () => {
+    setExtra(EMPTY_EXTRA_FILTER);
+    setMinText("");
+    setMaxText("");
+  };
   // 상단 요약 숫자: 선택한 월(·직원)의 판매 전체 기준. 검색·상태 필터와 상관없이 유지
   const byStaff = sales.filter((s) => !staff || s.staff === staff);
   const statuses = byStaff.map((s) => inspectionStatus(s));
   const count = (f: Filter) =>
     statuses.filter((st) => matchFilter(st, f)).length;
   const reviewCount = byStaff.filter((s) => isReviewPending(s)).length;
-  // 목록·필터 칩 숫자: 검색어까지 적용
-  const searched = byStaff.filter((s) => matchesSaleSearch(s, search));
+  // 목록·필터 칩 숫자: 검색어·모델명·요금제·정책 확보금액 조건까지 적용
+  const searched = byStaff.filter((s) => matchesSaleSearch(s, search) && matchExtraFilter(s, appliedExtra));
   const searchedStatuses = searched.map((s) => inspectionStatus(s));
   const chipCount = (f: ListFilter) =>
     f === "review"
@@ -154,6 +218,7 @@ function InspectionList({
     .filter((s) => matchListFilter(s, filter))
     .sort((a, b) => compareByActivatedAt(a, b));
   const selected = sales.find((s) => s.row === selectedRow) ?? null;
+  const rowsSecured = rows.reduce((t, s) => t + policySecured(s).total, 0);
 
   return (
     <>
@@ -260,6 +325,26 @@ function InspectionList({
         </div>
       </div>
 
+      <ExtraFilterPanel
+        extra={extra}
+        setExtra={setExtra}
+        modelOptions={modelOptions}
+        planOptions={planOptions}
+        minText={minText}
+        maxText={maxText}
+        setMinText={setMinText}
+        setMaxText={setMaxText}
+        rangeError={rangeError}
+        active={extraActive}
+        onReset={resetExtra}
+      />
+
+      <p className="mb-3 text-sm text-ink-sub" role="status">
+        조건에 맞는 판매 <b className="text-ink tabular-nums">{rows.length}건</b> · 정책 확보금액 합계{" "}
+        <b className={`tabular-nums ${rowsSecured < 0 ? "text-rose-600" : "text-ink"}`}>{formatNumber(rowsSecured)}원</b>
+        <span className="text-ink-muted"> (P+Q+R+S+T · 충청/스팟 O열 제외)</span>
+      </p>
+
       {rows.length === 0 ? (
         <EmptyBox
           text={
@@ -274,7 +359,7 @@ function InspectionList({
         <>
           {/* PC: 표 */}
           <div className="hidden overflow-x-auto rounded-xl border border-line bg-white md:block">
-            <table className="w-full min-w-[820px] text-sm">
+            <table className="w-full min-w-[1100px] text-sm">
               <thead className="border-b border-line bg-zinc-50 text-xs text-ink-sub">
                 <tr>
                   {[
@@ -284,13 +369,16 @@ function InspectionList({
                     "고객",
                     "CTN",
                     "개통구분",
+                    "모델명",
+                    "요금제",
+                    "정책 확보",
                     "검수",
                     "수납",
                     "상태",
                   ].map((h) => (
                     <th
                       key={h}
-                      className="px-3 py-3 text-left font-semibold whitespace-nowrap"
+                      className={`px-3 py-3 font-semibold whitespace-nowrap ${h === "정책 확보" ? "text-right" : "text-left"}`}
                     >
                       {h}
                     </th>
@@ -300,9 +388,11 @@ function InspectionList({
               <tbody className="divide-y divide-line">
                 {rows.map((sale) => {
                   const status = inspectionStatus(sale);
+                  const policy = policySecured(sale);
+                  const open = openRows.has(sale.row);
                   return (
+                    <Fragment key={sale.row}>
                     <tr
-                      key={sale.row}
                       onClick={() => setSelectedRow(sale.row)}
                       className="cursor-pointer hover:bg-zinc-50"
                     >
@@ -334,6 +424,26 @@ function InspectionList({
                       <td className="px-3 py-3 whitespace-nowrap text-ink-sub">
                         {sale.category || "-"}
                       </td>
+                      <td className="max-w-[160px] truncate px-3 py-3 whitespace-nowrap text-ink" title={sale.model}>
+                        {sale.model || "-"}
+                      </td>
+                      <td className="max-w-[140px] truncate px-3 py-3 whitespace-nowrap text-ink-sub" title={sale.plan}>
+                        {sale.plan || "-"}
+                      </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleRow(sale.row);
+                          }}
+                          aria-expanded={open}
+                          aria-label={`${sale.customer || "고객"} 정책 확보금액 ${formatNumber(policy.total)}원 세부 ${open ? "접기" : "보기"}`}
+                          className="rounded-md px-1.5 py-0.5 font-semibold tabular-nums hover:bg-zinc-100"
+                        >
+                          <Money value={policy.total} /> <span className="text-xs text-ink-muted">{open ? "▴" : "▾"}</span>
+                        </button>
+                      </td>
                       <td className="px-3 py-3">
                         <OXMark value={sale.inspected} />
                       </td>
@@ -349,6 +459,14 @@ function InspectionList({
                         </span>
                       </td>
                     </tr>
+                    {open && (
+                      <tr className="bg-zinc-50/70">
+                        <td colSpan={12} className="px-4 py-3">
+                          <PolicyBreakdown sale={sale} names={otherNames?.get(sale.row) ?? ""} namesState={namesState} />
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -359,12 +477,13 @@ function InspectionList({
           <ul className="space-y-2.5 md:hidden">
             {rows.map((sale) => {
               const status = inspectionStatus(sale);
+              const policy = policySecured(sale);
               return (
-                <li key={sale.row}>
+                <li key={sale.row} className="overflow-hidden rounded-xl border border-line bg-white">
                   <button
                     type="button"
                     onClick={() => setSelectedRow(sale.row)}
-                    className="w-full rounded-xl border border-line bg-white p-4 text-left active:bg-zinc-50"
+                    className="w-full p-4 pb-3 text-left active:bg-zinc-50"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs text-ink-muted tabular-nums">
@@ -385,6 +504,9 @@ function InspectionList({
                         {sale.staff || "-"}
                       </span>
                     </div>
+                    <div className="mt-1.5 truncate text-sm text-ink-sub">
+                      {sale.model || "모델명 없음"} · {sale.plan || "요금제 없음"}
+                    </div>
                     <div className="mt-2 flex gap-4 text-sm text-ink-sub">
                       <span>
                         검수 <OXMark value={sale.inspected} />
@@ -397,6 +519,22 @@ function InspectionList({
                       </span>
                     </div>
                   </button>
+                  <details
+                    className="border-t border-line px-4 py-2.5"
+                    onToggle={(e) => {
+                      if ((e.currentTarget as HTMLDetailsElement).open) loadNames();
+                    }}
+                  >
+                    <summary className="flex cursor-pointer items-center justify-between text-sm text-ink-sub">
+                      <span>정책 확보</span>
+                      <span className="font-semibold">
+                        <Money value={policy.total} /> <span className="text-xs text-ink-muted">세부 ▾</span>
+                      </span>
+                    </summary>
+                    <div className="mt-2">
+                      <PolicyBreakdown sale={sale} names={otherNames?.get(sale.row) ?? ""} namesState={namesState} />
+                    </div>
+                  </details>
                 </li>
               );
             })}
@@ -446,5 +584,174 @@ export function OXMark({ value }: { value: string }) {
     >
       {o ? "O" : value || "·"}
     </span>
+  );
+}
+
+function Money({ value }: { value: number }) {
+  return (
+    <span className={`tabular-nums ${value < 0 ? "text-rose-600" : value === 0 ? "text-ink-muted" : "text-ink"}`}>
+      {formatNumber(value)}원
+    </span>
+  );
+}
+
+/** 판매 1건 정책 확보 세부 (P~T 열별 금액, 그외 정책명, O열은 참고로 따로) — 조회 전용 */
+function PolicyBreakdown({
+  sale,
+  names,
+  namesState,
+}: {
+  sale: SheetSale;
+  names: string;
+  namesState: "idle" | "loading" | "ok" | "error";
+}) {
+  const p = policySecured(sale);
+  return (
+    <div className="text-sm">
+      <ul className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
+        {p.items.map((it) => (
+          <li key={it.key} className="flex justify-between gap-3">
+            <span className="text-ink-sub">
+              {it.label} <span className="text-xs text-ink-muted">({it.letter})</span>
+              {it.key === "modelPolicy" && names && <span className="block text-xs text-ink-muted">{names}</span>}
+              {it.key === "modelPolicy" && !names && namesState === "loading" && (
+                <span className="block text-xs text-ink-muted">정책명 불러오는 중…</span>
+              )}
+            </span>
+            <Money value={it.amount} />
+          </li>
+        ))}
+        <li className="flex justify-between gap-3 border-t border-line pt-1 font-semibold sm:col-span-2 lg:col-span-3">
+          <span>정책 확보금액 합계 (P+Q+R+S+T)</span>
+          <Money value={p.total} />
+        </li>
+      </ul>
+      <p className="mt-1.5 text-xs text-ink-muted">
+        충청/스팟 (O열) {formatNumber(p.spot)}원 — 참고용, 합계에 넣지 않음 · 고객혜택 사용·추가지원금·현금잔여·최종 잔액은 포함하지
+        않습니다.
+        {namesState === "error" && " · 그외 정책명을 불러오지 못했습니다 (금액은 그대로)."}
+      </p>
+    </div>
+  );
+}
+
+const SECURED_OPTIONS: { value: SecuredPresence; label: string }[] = [
+  { value: "all", label: "확보금액 전체" },
+  { value: "has", label: "확보금액 있음" },
+  { value: "none", label: "확보금액 없음 (0원)" },
+];
+
+function ExtraFilterPanel({
+  extra,
+  setExtra,
+  modelOptions,
+  planOptions,
+  minText,
+  maxText,
+  setMinText,
+  setMaxText,
+  rangeError,
+  active,
+  onReset,
+}: {
+  extra: InspectionExtraFilter;
+  setExtra: (f: InspectionExtraFilter) => void;
+  modelOptions: { value: string; label: string; count: number }[];
+  planOptions: { value: string; label: string; count: number }[];
+  minText: string;
+  maxText: string;
+  setMinText: (v: string) => void;
+  setMaxText: (v: string) => void;
+  rangeError: string;
+  active: boolean;
+  onReset: () => void;
+}) {
+  const sel = "h-9 w-full rounded-lg border border-line bg-white px-2.5 text-sm font-semibold text-ink";
+  const inp =
+    "h-9 w-full min-w-0 rounded-lg border border-line bg-white px-2.5 text-sm tabular-nums outline-none focus:border-brand focus:ring-2 focus:ring-brand/15";
+  const keep = (list: { value: string }[], v: string) => !v || list.some((o) => o.value === v);
+  return (
+    <section aria-label="모델명·요금제·정책 확보금액 필터" className="mb-3 rounded-xl border border-line bg-white p-3">
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-[repeat(4,minmax(0,1fr))_auto]">
+        <select aria-label="모델명 선택" value={extra.model} onChange={(e) => setExtra({ ...extra, model: e.target.value })} className={sel}>
+          <option value="">모델명 전체</option>
+          {!keep(modelOptions, extra.model) && <option value={extra.model}>{extra.model === BLANK ? "(모델명 없음)" : extra.model} (0)</option>}
+          {modelOptions.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label} ({o.count})
+            </option>
+          ))}
+        </select>
+        <select aria-label="요금제 선택" value={extra.plan} onChange={(e) => setExtra({ ...extra, plan: e.target.value })} className={sel}>
+          <option value="">요금제 전체</option>
+          {!keep(planOptions, extra.plan) && <option value={extra.plan}>{extra.plan === BLANK ? "(요금제 없음)" : extra.plan} (0)</option>}
+          {planOptions.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label} ({o.count})
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="정책 확보금액 유무"
+          value={extra.secured}
+          onChange={(e) => setExtra({ ...extra, secured: e.target.value as SecuredPresence })}
+          className={sel}
+        >
+          {SECURED_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="정책 종류별 확보 유무"
+          value={extra.kind}
+          onChange={(e) => setExtra({ ...extra, kind: e.target.value as PolicyKind })}
+          className={sel}
+        >
+          <option value="">정책 종류 전체</option>
+          {POLICY_ITEMS.map((it) => (
+            <option key={it.key} value={it.key}>
+              {it.label} ({it.letter}) 확보 있음
+            </option>
+          ))}
+          <option value="spot">충청/스팟 (O, 참고) 있음</option>
+        </select>
+        <div className="col-span-2 flex items-center gap-1.5 lg:col-span-4">
+          <span className="shrink-0 text-sm text-ink-sub">확보금액</span>
+          <input
+            aria-label="정책 확보금액 최소"
+            inputMode="numeric"
+            placeholder="최소 (예: 100000)"
+            value={minText}
+            onChange={(e) => setMinText(e.target.value)}
+            className={inp}
+          />
+          <span className="text-ink-muted">~</span>
+          <input
+            aria-label="정책 확보금액 최대"
+            inputMode="numeric"
+            placeholder="최대"
+            value={maxText}
+            onChange={(e) => setMaxText(e.target.value)}
+            className={inp}
+          />
+          <span className="shrink-0 text-sm text-ink-sub">원</span>
+        </div>
+        <button
+          type="button"
+          onClick={onReset}
+          disabled={!active && !minText && !maxText}
+          className="col-span-2 h-9 rounded-lg border border-line px-3 text-sm font-semibold text-ink-sub hover:bg-zinc-50 disabled:opacity-40 lg:col-span-1 lg:row-start-1 lg:col-start-5"
+        >
+          조건 초기화
+        </button>
+      </div>
+      {rangeError && (
+        <p role="alert" className="mt-2 text-sm text-rose-600">
+          {rangeError} 금액 범위는 적용하지 않았습니다.
+        </p>
+      )}
+    </section>
   );
 }
