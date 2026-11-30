@@ -13,8 +13,11 @@ import { inspectionStatus, matchFilter } from "@/lib/inspection-status";
 import {
   BLANK,
   EMPTY_EXTRA_FILTER,
+  addonKind,
+  addonOptions,
   matchExtraFilter,
   modelKey,
+  spotAmount,
   parseWonInput,
   policySecured,
   textOptions,
@@ -184,4 +187,50 @@ test("9) (대소문자 통합) A17·a17·' A17 ' 은 한 항목, 다른 모델�
   assert.equal(sales.filter((s) => matchExtraFilter(s, EMPTY_EXTRA_FILTER)).length, 12);
   assert.equal(JSON.stringify(ss.month().rows), before, "장표 원본 모델명 그대로");
   assert.ok(sales.some((s) => s.model === "a17"), "화면 데이터에도 원본 표기 유지");
+});
+
+test("10) 충청/스팟 있음 = O열 0원 초과만 (빈칸·'-'·0·음수 제외), 정책 확보금액과 따로·합산 안 함", async () => {
+  const { ss, sales: s0 } = await sample();
+  const sh = ss.month();
+  const row = (n: string) => s0.find((s) => s.customer === n)!.row;
+  sh.getRange(row(B.name), COL.O).setValue("-");
+  sh.getRange(row(C.name), COL.O).setValue(0);
+  sh.getRange(row(D.name), COL.O).setValue(-10000);
+  sh.getRange(row(E.name), COL.O).setValue("20,000");
+  const sales = await list();
+  assert.deepEqual(names(sales, { kind: "spot" }), [A.name, E.name].sort(), "80,000·20,000 만");
+  assert.deepEqual(sales.map((s) => [s.customer, spotAmount(s)]).sort(), [
+    [A.name, 80000], [B.name, 0], [C.name, 0], [D.name, -10000], [E.name, 20000],
+  ].sort());
+  const a = by(sales, A.name);
+  assert.equal(policySecured(a).total, 370000, "O열은 정책 확보금액에 안 들어감");
+  const sumSecured = sales.reduce((t, s) => t + policySecured(s).total, 0);
+  const sumSpot = sales.reduce((t, s) => t + spotAmount(s), 0);
+  assert.equal(sumSecured, calculateBudget(sales).benefitSecured, "확보금액 합계 = 예산관리 확보금액 (변화 없음)");
+  assert.equal(sumSpot, 90000);
+  // 다른 필터와 함께: 윤기석 + 충청 있음 + 확보 10만 이상 → A
+  assert.deepEqual(sales.filter((s) => s.staff === "윤기석" && matchExtraFilter(s, f({ kind: "spot", min: 100000 }))).map((s) => s.customer), [A.name]);
+});
+
+test("11) 부가(AI열) 필L / 필S / X 구분과 필터 (다른 필터와 AND)", async () => {
+  const { ss, sales: s0 } = await sample();
+  const sh = ss.month();
+  const AI = 35;
+  const row = (n: string) => s0.find((s) => s.customer === n)!.row;
+  sh.getRange(row(A.name), AI).setValue("필L");
+  sh.getRange(row(B.name), AI).setValue(" 필s ");
+  sh.getRange(row(C.name), AI).setValue("");
+  sh.getRange(row(D.name), AI).setValue("-");
+  sh.getRange(row(E.name), AI).setValue("필S");
+  const before = JSON.stringify(ss.month().rows);
+  const sales = await list();
+  assert.deepEqual(sales.map((s) => [s.customer, addonKind(s)]).sort(), [
+    [A.name, "필L"], [B.name, "필S"], [C.name, "X"], [D.name, "X"], [E.name, "필S"],
+  ].sort());
+  assert.deepEqual(addonOptions(sales).map((o) => `${o.label}:${o.count}`), ["필L:1", "필S:2", "X:2"]);
+  assert.deepEqual(names(sales, { addon: "필S" }), [B.name, E.name].sort());
+  assert.deepEqual(names(sales, { addon: "X" }), [C.name, D.name].sort());
+  assert.deepEqual(names(sales, { addon: "필S", model: modelKey("A17") }), [B.name], "모델명과 함께");
+  assert.deepEqual(sales.filter((s) => s.staff === "이병훈" && matchExtraFilter(s, f({ addon: "필S" }))).map((s) => s.customer), [E.name], "직원과 함께");
+  assert.equal(JSON.stringify(ss.month().rows), before, "조회만 — 장표 그대로");
 });

@@ -32,6 +32,10 @@ import {
   BLANK,
   EMPTY_EXTRA_FILTER,
   POLICY_ITEMS,
+  addonKind,
+  addonOptions,
+  spotAmount,
+  type AddonKind,
   isExtraFilterActive,
   matchExtraFilter,
   parseWonInput,
@@ -179,6 +183,7 @@ function InspectionList({
   // 모델명·요금제 선택지: 선택한 월의 실제 판매 데이터
   const modelOptions = useMemo(() => textOptions(sales, "model"), [sales]);
   const planOptions = useMemo(() => textOptions(sales, "plan"), [sales]);
+  const addonOpts = useMemo(() => addonOptions(sales), [sales]);
   const minValue = parseWonInput(minText);
   const maxValue = parseWonInput(maxText);
   const rangeError =
@@ -219,6 +224,8 @@ function InspectionList({
     .sort((a, b) => compareByActivatedAt(a, b));
   const selected = sales.find((s) => s.row === selectedRow) ?? null;
   const rowsSecured = rows.reduce((t, s) => t + policySecured(s).total, 0);
+  // 충청/스팟(O열)은 정책 확보금액과 따로 합계 (서로 더하지 않음)
+  const rowsSpot = rows.reduce((t, s) => t + spotAmount(s), 0);
 
   return (
     <>
@@ -330,6 +337,7 @@ function InspectionList({
         setExtra={setExtra}
         modelOptions={modelOptions}
         planOptions={planOptions}
+        addonOptions={addonOpts}
         minText={minText}
         maxText={maxText}
         setMinText={setMinText}
@@ -342,7 +350,9 @@ function InspectionList({
       <p className="mb-3 text-sm text-ink-sub" role="status">
         조건에 맞는 판매 <b className="text-ink tabular-nums">{rows.length}건</b> · 정책 확보금액 합계{" "}
         <b className={`tabular-nums ${rowsSecured < 0 ? "text-rose-600" : "text-ink"}`}>{formatNumber(rowsSecured)}원</b>
-        <span className="text-ink-muted"> (P+Q+R+S+T · 충청/스팟 O열 제외)</span>
+        <span className="text-ink-muted"> (P+Q+R+S+T)</span> · 충청/스팟{" "}
+        <b className={`tabular-nums ${rowsSpot < 0 ? "text-rose-600" : "text-ink"}`}>{formatNumber(rowsSpot)}원</b>
+        <span className="text-ink-muted"> (O열, 따로 표시 · 합산 안 함)</span>
       </p>
 
       {rows.length === 0 ? (
@@ -359,7 +369,7 @@ function InspectionList({
         <>
           {/* PC: 표 */}
           <div className="hidden overflow-x-auto rounded-xl border border-line bg-white md:block">
-            <table className="w-full min-w-[980px] text-sm">
+            <table className="w-full min-w-[1040px] text-sm">
               <thead className="border-b border-line bg-zinc-50 text-xs text-ink-sub">
                 <tr>
                   {[
@@ -372,13 +382,15 @@ function InspectionList({
                     "모델명",
                     "요금제",
                     "정책 확보",
+                    "충청/스팟",
+                    "부가",
                     "검수",
                     "수납",
                     "상태",
                   ].map((h) => (
                     <th
                       key={h}
-                      className={`px-2 py-3 font-semibold whitespace-nowrap ${h === "정책 확보" ? "text-right" : "text-left"}`}
+                      className={`px-2 py-3 font-semibold whitespace-nowrap ${h === "정책 확보" || h === "충청/스팟" ? "text-right" : "text-left"}`}
                     >
                       {h}
                     </th>
@@ -444,6 +456,12 @@ function InspectionList({
                           <Money value={policy.total} /> <span className="text-xs text-ink-muted">{open ? "▴" : "▾"}</span>
                         </button>
                       </td>
+                      <td className="px-2 py-3 text-right font-semibold whitespace-nowrap">
+                        <Money value={spotAmount(sale)} />
+                      </td>
+                      <td className="px-2 py-3 whitespace-nowrap">
+                        <AddonMark sale={sale} />
+                      </td>
                       <td className="px-2 py-3">
                         <OXMark value={sale.inspected} />
                       </td>
@@ -461,7 +479,7 @@ function InspectionList({
                     </tr>
                     {open && (
                       <tr className="bg-zinc-50/70">
-                        <td colSpan={12} className="px-4 py-3">
+                        <td colSpan={14} className="px-4 py-3">
                           <PolicyBreakdown sale={sale} names={otherNames?.get(sale.row) ?? ""} namesState={namesState} />
                         </td>
                       </tr>
@@ -506,6 +524,14 @@ function InspectionList({
                     </div>
                     <div className="mt-1.5 truncate text-sm text-ink-sub">
                       {sale.model || "모델명 없음"} · {sale.plan || "요금제 없음"}
+                    </div>
+                    <div className="mt-1.5 flex items-center gap-3 text-sm text-ink-sub">
+                      <span>
+                        부가 <AddonMark sale={sale} />
+                      </span>
+                      <span className="ml-auto">
+                        충청/스팟 <b className="font-semibold"><Money value={spotAmount(sale)} /></b>
+                      </span>
                     </div>
                     <div className="mt-2 flex gap-4 text-sm text-ink-sub">
                       <span>
@@ -627,7 +653,7 @@ function PolicyBreakdown({
         </li>
       </ul>
       <p className="mt-1.5 text-xs text-ink-muted">
-        충청/스팟 (O열) {formatNumber(p.spot)}원 — 참고용, 합계에 넣지 않음 · 고객혜택 사용·추가지원금·현금잔여·최종 잔액은 포함하지
+        충청/스팟 (O열) {formatNumber(p.spot)}원 — 목록에 따로 표시, 정책 확보금액에 합산하지 않음 · 고객혜택 사용·추가지원금·현금잔여·최종 잔액은 포함하지
         않습니다.
         {namesState === "error" && " · 그외 정책명을 불러오지 못했습니다 (금액은 그대로)."}
       </p>
@@ -646,6 +672,7 @@ function ExtraFilterPanel({
   setExtra,
   modelOptions,
   planOptions,
+  addonOptions,
   minText,
   maxText,
   setMinText,
@@ -658,6 +685,7 @@ function ExtraFilterPanel({
   setExtra: (f: InspectionExtraFilter) => void;
   modelOptions: { value: string; label: string; count: number }[];
   planOptions: { value: string; label: string; count: number }[];
+  addonOptions: { value: string; label: string; count: number }[];
   minText: string;
   maxText: string;
   setMinText: (v: string) => void;
@@ -672,7 +700,7 @@ function ExtraFilterPanel({
   const keep = (list: { value: string }[], v: string) => !v || list.some((o) => o.value === v);
   return (
     <section aria-label="모델명·요금제·정책 확보금액 필터" className="mb-3 rounded-xl border border-line bg-white p-3">
-      <div className="grid grid-cols-2 gap-2 lg:grid-cols-[repeat(4,minmax(0,1fr))_auto]">
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-[repeat(5,minmax(0,1fr))_auto]">
         <select aria-label="모델명 선택" value={extra.model} onChange={(e) => setExtra({ ...extra, model: e.target.value })} className={sel}>
           <option value="">모델명 전체</option>
           {!keep(modelOptions, extra.model) && <option value={extra.model}>{extra.model === BLANK ? "(모델명 없음)" : extra.model} (0)</option>}
@@ -715,9 +743,22 @@ function ExtraFilterPanel({
               {it.label} ({it.letter}) 확보 있음
             </option>
           ))}
-          <option value="spot">충청/스팟 (O, 참고) 있음</option>
+          <option value="spot">충청/스팟 (O열) 있음 · 0원 초과</option>
         </select>
-        <div className="col-span-2 flex items-center gap-1.5 lg:col-span-4">
+        <select
+          aria-label="부가서비스 선택"
+          value={extra.addon}
+          onChange={(e) => setExtra({ ...extra, addon: e.target.value as "" | AddonKind })}
+          className={`${sel} col-span-2 lg:col-span-1`}
+        >
+          <option value="">부가 전체</option>
+          {addonOptions.map((o) => (
+            <option key={o.value} value={o.value}>
+              부가 {o.label} ({o.count})
+            </option>
+          ))}
+        </select>
+        <div className="col-span-2 flex items-center gap-1.5 lg:col-span-5">
           <span className="shrink-0 text-sm text-ink-sub">확보금액</span>
           <input
             aria-label="정책 확보금액 최소"
@@ -742,7 +783,7 @@ function ExtraFilterPanel({
           type="button"
           onClick={onReset}
           disabled={!active && !minText && !maxText}
-          className="col-span-2 h-9 rounded-lg border border-line px-3 text-sm font-semibold text-ink-sub hover:bg-zinc-50 disabled:opacity-40 lg:col-span-1 lg:row-start-1 lg:col-start-5"
+          className="col-span-2 h-9 rounded-lg border border-line px-3 text-sm font-semibold text-ink-sub hover:bg-zinc-50 disabled:opacity-40 lg:col-span-1 lg:row-start-1 lg:col-start-6"
         >
           조건 초기화
         </button>
@@ -754,4 +795,12 @@ function ExtraFilterPanel({
       )}
     </section>
   );
+}
+
+/** 부가(AI열): 필L / 필S / X (그 밖의 글자는 원래 글자 그대로) */
+function AddonMark({ sale }: { sale: SheetSale }) {
+  const k = addonKind(sale);
+  if (k === "X") return <span className="font-semibold text-ink-muted">X</span>;
+  if (k === "기타") return <span className="font-semibold text-amber-700">{sale.addon}</span>;
+  return <span className={`font-semibold ${k === "필L" ? "text-brand" : "text-ink"}`}>{k}</span>;
 }

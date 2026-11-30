@@ -57,6 +57,8 @@ export interface InspectionExtraFilter {
   min: number | null;
   max: number | null;
   kind: PolicyKind;
+  /** 부가(AI열): "" = 전체 */
+  addon: "" | AddonKind;
 }
 
 export const EMPTY_EXTRA_FILTER: InspectionExtraFilter = {
@@ -66,10 +68,11 @@ export const EMPTY_EXTRA_FILTER: InspectionExtraFilter = {
   min: null,
   max: null,
   kind: "",
+  addon: "",
 };
 
 export function isExtraFilterActive(f: InspectionExtraFilter): boolean {
-  return Boolean(f.model || f.plan || f.secured !== "all" || f.min !== null || f.max !== null || f.kind);
+  return Boolean(f.model || f.plan || f.secured !== "all" || f.min !== null || f.max !== null || f.kind || f.addon);
 }
 
 const norm = (v: string) => v.replace(/\s+/g, " ").trim();
@@ -106,7 +109,11 @@ export function matchExtraFilter(sale: SheetSale, f: InspectionExtraFilter): boo
   if (f.secured === "none" && total !== 0) return false;
   if (f.min !== null && total < f.min) return false;
   if (f.max !== null && total > f.max) return false;
-  if (f.kind && kindAmount(sale, f.kind) === 0) return false;
+  if (f.kind === "spot") {
+    // 충청/스팟 있음 = O열 금액이 0원보다 큼 (빈칸·"-"·0원·음수 제외)
+    if (!(spotAmount(sale) > 0)) return false;
+  } else if (f.kind && kindAmount(sale, f.kind) === 0) return false;
+  if (f.addon && addonKind(sale) !== f.addon) return false;
   return true;
 }
 
@@ -152,4 +159,36 @@ export function parseWonInput(text: string): number | null | undefined {
   const man = /^(-?\d+(?:\.\d+)?)만$/.exec(t);
   if (man) return Math.round(Number(man[1]) * 10000);
   return /^-?\d+$/.test(t) ? Number(t) : undefined;
+}
+
+/* ── 충청/스팟(O열)·부가(AI열) (2026-11-30) ─────────────────── */
+
+/**
+ * 충청/스팟 확보금액 = O열 그대로 (빈칸·"-" = 0). 정책 확보금액(P+Q+R+S+T)과 따로 보여 주고 서로 더하지 않는다.
+ */
+export function spotAmount(sale: SheetSale): number {
+  return sale.spot ?? 0;
+}
+
+export type AddonKind = "필L" | "필S" | "X" | "기타";
+export const ADDON_KINDS: readonly AddonKind[] = ["필L", "필S", "X"];
+
+/**
+ * 부가(AI열) 구분: 공백 무시·대소문자 무시로 "필L"·"필S", 빈칸·"X"·"-" 는 X.
+ * 간편등록이 저장하는 값(필L/필S/X)과 같은 규칙. 그 밖의 글자는 "기타" (화면에는 원래 글자를 그대로).
+ */
+export function addonKind(sale: SheetSale): AddonKind {
+  const v = sale.addon.replace(/\s+/g, "").toUpperCase();
+  if (v === "필L") return "필L";
+  if (v === "필S") return "필S";
+  if (v === "" || v === "X" || v === "-") return "X";
+  return "기타";
+}
+
+/** 부가 필터 선택지 (그 달 건수), 기타는 있을 때만 */
+export function addonOptions(sales: readonly SheetSale[]): TextOption[] {
+  const counts = new Map<AddonKind, number>();
+  for (const s of sales) counts.set(addonKind(s), (counts.get(addonKind(s)) ?? 0) + 1);
+  const kinds: AddonKind[] = [...ADDON_KINDS, ...(counts.get("기타") ? (["기타"] as const) : [])];
+  return kinds.map((k) => ({ value: k, label: k, count: counts.get(k) ?? 0 }));
 }
