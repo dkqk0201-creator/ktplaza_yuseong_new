@@ -35,7 +35,9 @@ function parse(o: Record<string, unknown>): WiredEditRequest | string {
       const raw = (o.sale ?? {}) as Record<string, unknown>;
       // 이전 등록(1차)은 판매구분이 "" — 검사만 순신규로 하고 그대로 보냄 (상품·구분 변경은 Apps Script 가 막음)
       const legacy = raw.saleType === "";
-      const sale = parseWiredInput(legacy ? { ...raw, saleType: "순신규" } : raw);
+      // 접속번호는 등록과 같게 숫자만 저장 (화면 표시는 하이픈)
+      const rawLine = typeof raw.line === "string" ? raw.line.replace(/[^0-9]/g, "") : raw.line;
+      const sale = parseWiredInput({ ...raw, line: rawLine, ...(legacy ? { saleType: "순신규" } : {}) });
       if (!sale) return "수정 내용 형식이 올바르지 않습니다.";
       const err = wiredInputError(sale);
       if (err) return err;

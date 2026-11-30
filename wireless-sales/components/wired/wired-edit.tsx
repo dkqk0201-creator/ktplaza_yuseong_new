@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { activeStaffNames } from "@/lib/data/staff-list";
 import { editWired, fetchWiredHistory, newRequestId } from "@/lib/wired/api";
 import { saleBudget, spotTotal } from "@/lib/wired/calc";
@@ -68,6 +68,8 @@ export function SaleEditPanel({ sale, onDone, onCancel }: { sale: WiredSale; onD
   const [plan, setPlan] = useState<WiredEditPlan | null>(null);
   const [requestId, setRequestId] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  // 빠른 두 번 클릭 방지 (화면 상태가 바뀌기 전 두 번째 클릭) — 서버도 같은 요청ID 는 한 번만 반영
+  const busy = useRef(false);
   const month = f.receivedAt.slice(0, 7);
   const sellers = [...new Set([sale.seller, ...(isValidDate(f.receivedAt) ? activeStaffNames(month) : [])])];
   const nums = { benefit: parseWiredAmount(f.benefit), kos: parseWiredAmount(f.kos), other: parseWiredAmount(f.other) };
@@ -116,9 +118,11 @@ export function SaleEditPanel({ sale, onDone, onCancel }: { sale: WiredSale; onD
     setStep("review");
   }
   async function save() {
-    if (step === "saving") return;
+    if (step === "saving" || busy.current) return;
+    busy.current = true;
     setStep("saving");
     const r = await editWired(payload(false, requestId));
+    busy.current = false;
     if (!r.ok) {
       setStep("review");
       return setErr(r.conflict ? `${r.message} (화면을 닫고 새로고침한 뒤 다시 해 주세요)` : r.message);
@@ -277,6 +281,7 @@ export function SaleDeletePanel({ sale, onDone, onCancel }: { sale: WiredSale; o
   const [impact, setImpact] = useState<Record<string, unknown> | null>(null);
   const [requestId, setRequestId] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  const busy = useRef(false);
   const b = saleBudget(sale);
   async function check() {
     if (!reason.trim()) return setErr("삭제 사유를 적어 주세요.");
@@ -293,10 +298,12 @@ export function SaleDeletePanel({ sale, onDone, onCancel }: { sale: WiredSale; o
     setStep("confirm");
   }
   async function run() {
-    if (step === "saving") return;
+    if (step === "saving" || busy.current) return;
+    busy.current = true;
     setStep("saving");
     const r = await editWired({ op: "delete", requestId, id: sale.id, version: sale.version, reason: reason.trim(), dryRun: false });
     if (!r.ok) {
+      busy.current = false;
       setStep("confirm");
       return setErr(r.message);
     }
