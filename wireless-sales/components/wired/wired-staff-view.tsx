@@ -66,7 +66,13 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
         <EmptyBox text={`${monthLabel(p.month)}에 유선 판매가 없습니다.`} />
       ) : (
         <>
-          <section aria-label={`${monthLabel(p.month)} 직원별 유선 실적`} className="overflow-x-auto rounded-xl border border-line bg-white">
+          {/* 모바일: 직원별 카드 (가로 스크롤 없이) */}
+          <ul className="space-y-2.5 md:hidden" aria-label={`${monthLabel(p.month)} 직원별 유선 실적 (모바일)`}>
+            {[...shown, ...(seller ? [] : [total])].map((r) => (
+              <StaffCard key={r.seller} r={r} total={r === total} />
+            ))}
+          </ul>
+          <section aria-label={`${monthLabel(p.month)} 직원별 유선 실적`} className="hidden overflow-x-auto rounded-xl border border-line bg-white md:block">
             <table className="w-full min-w-[980px] text-sm tabular-nums">
               <caption className="border-b border-line px-4 py-3 text-left text-sm font-bold text-ink">
                 {monthLabel(p.month)} {seller ? `${seller} ` : ""}직원별 유선 실적
@@ -107,6 +113,31 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
         </>
       )}
     </>
+  );
+}
+
+function StaffCard({ r, total }: { r: WiredStaffRow; total: boolean }) {
+  return (
+    <li className={`rounded-xl border p-3 ${total ? "border-brand/40 bg-brand-soft/40" : "border-line bg-white"}`}>
+      <div className="flex items-baseline justify-between gap-2">
+        <b className="text-base text-ink">{r.seller}</b>
+        <span className="text-sm text-ink-sub tabular-nums">접수 <b className="text-ink">{r.received}건</b> · 상품 <b className="text-ink">{r.units}건</b></span>
+      </div>
+      <p className="mt-1 text-sm tabular-nums">
+        <span className="text-emerald-700">순신규 {r.newUnits}건</span> · <span className="text-sky-700">약정갱신 {r.renewUnits}건</span>
+      </p>
+      <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-sm tabular-nums">
+        {WIRED_PRODUCTS.map((x) => (
+          <div key={x} className="flex justify-between gap-2">
+            <dt className="text-ink-sub">{x}</dt>
+            <dd>
+              <b>{r.products[x]}</b>
+              <span className="ml-1 text-[11px] text-ink-muted">({r.newProducts[x]} / {r.renewProducts[x]})</span>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </li>
   );
 }
 
