@@ -13,6 +13,8 @@ import {
 import {
   customerBase,
   filterNumbered,
+  hasAllianceCard,
+  staffCardRows,
   hasInsurance,
   hasPilL,
   hasScho,
@@ -23,12 +25,13 @@ import {
   type CustomerFilter,
   type Tri,
 } from "@/lib/customer-filter";
+import { cardName } from "@/lib/card-message";
 import { maskedCtn, monthDayText } from "@/lib/sale-display";
 import type { SheetSale } from "@/lib/sheet-record";
 
 /*
  * 실력지표 (읽기 전용): 선택한 월 시트에서 F열 실력지표제외 = X 인 고객만 대상으로
- * 스초(K)·필L(AI)·보험(AJ) 조건을 조합해 찾는다. 장표 값은 절대 바꾸지 않는다.
+ * 스초(K)·필L(AI)·보험(AJ)·제휴카드(AE 제카 O, 2026-11-30) 조건을 조합해 찾는다. 장표 값은 절대 바꾸지 않는다.
  * No. 는 장표 B열이 아니라 이 화면 전용 순번 (F=X → 직원 선택 → 번호 확정 → 스초·필L·보험 필터).
  */
 
@@ -53,6 +56,7 @@ function CustomerList({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
     scho: "all",
     pilL: "all",
     insurance: "all",
+    card: "all",
   });
   const [staff, setStaff] = useState("");
   const [selectedRow, setSelectedRow] = useState<number | null>(null);
@@ -65,6 +69,7 @@ function CustomerList({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
   );
   const byStaff = base.filter((s) => !staff || s.staff === staff);
   const summary = summarizeCustomers(byStaff);
+  const cardTable = staffCardRows(byStaff);
   // 실력지표 No.: 직원 선택까지 적용한 고객에게 먼저 번호를 확정하고, 그다음 스초·필L·보험 필터
   const numbered = useMemo(() => numberCustomers(sales, staff), [sales, staff]);
   const rows = filterNumbered(numbered, filter);
@@ -91,7 +96,7 @@ function CustomerList({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
     <>
       <section
         aria-label="실력지표 요약"
-        className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7"
+        className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-9"
       >
         <SummaryTile
           label="기본 모수 (실력지표제외 X)"
@@ -99,10 +104,11 @@ function CustomerList({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
           active={
             filter.scho === "all" &&
             filter.pilL === "all" &&
-            filter.insurance === "all"
+            filter.insurance === "all" &&
+            (filter.card ?? "all") === "all"
           }
           onClick={() =>
-            setFilter({ scho: "all", pilL: "all", insurance: "all" })
+            setFilter({ scho: "all", pilL: "all", insurance: "all", card: "all" })
           }
         />
         {tile("스초 O", summary.schoO, "scho", "O")}
@@ -111,6 +117,13 @@ function CustomerList({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
         {tile("필L X", summary.pilLX, "pilL", "X")}
         {tile("보험 O", summary.insuranceO, "insurance", "O")}
         {tile("보험 X", summary.insuranceX, "insurance", "X")}
+        <SummaryTile
+          label="제휴카드 신청"
+          value={`${summary.cardO}건 · ${summary.cardPeople}명`}
+          active={filter.card === "O"}
+          onClick={() => set("card", filter.card === "O" ? "all" : "O")}
+        />
+        {tile("제휴카드 미신청", summary.cardX, "card", "X")}
       </section>
 
       <div className="mt-5 mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -131,6 +144,16 @@ function CustomerList({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
           value={filter.insurance}
           onChange={(v) => set("insurance", v)}
           options={TRI_OPTIONS("보험")}
+        />
+        <FilterChips
+          label="제휴카드"
+          value={filter.card ?? "all"}
+          onChange={(v) => set("card", v)}
+          options={[
+            { value: "all", label: "전체" },
+            { value: "O", label: "신청" },
+            { value: "X", label: "미신청" },
+          ]}
         />
         <div className="ml-auto">
           <StaffSelect staff={staffNames} value={staff} onChange={setStaff} />
@@ -157,7 +180,7 @@ function CustomerList({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
       ) : (
         <>
           <div className="hidden overflow-x-auto rounded-xl border border-line bg-white md:block">
-            <table className="w-full min-w-[860px] text-sm">
+            <table className="w-full min-w-[960px] text-sm">
               <thead className="border-b border-line bg-zinc-50 text-xs text-ink-sub">
                 <tr>
                   {[
@@ -169,6 +192,7 @@ function CustomerList({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
                     "요금제",
                     "부가",
                     "보험",
+                    "제휴카드",
                   ].map((h) => (
                     <th
                       key={h}
@@ -223,6 +247,9 @@ function CustomerList({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
                       <Mark on={hasInsurance(sale)} />
                       {sale.insurance || "-"}
                     </td>
+                    <td className="px-3 py-3 whitespace-nowrap text-ink">
+                      <CardMark sale={sale} />
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -253,7 +280,7 @@ function CustomerList({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
                       {sale.ctn ? maskedCtn(sale.ctn) : ""}
                     </span>
                   </div>
-                  <div className="mt-2 grid grid-cols-3 gap-2 text-xs text-ink-sub">
+                  <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-ink-sub sm:grid-cols-4">
                     <span>
                       <Mark on={hasScho(sale)} outside={!isSchoBase(sale)} />
                       {sale.plan || "-"}
@@ -266,6 +293,9 @@ function CustomerList({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
                       <Mark on={hasInsurance(sale)} />
                       보험 {sale.insurance || "-"}
                     </span>
+                    <span>
+                      <CardMark sale={sale} prefix />
+                    </span>
                   </div>
                 </button>
               </li>
@@ -273,6 +303,58 @@ function CustomerList({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
           </ul>
         </>
       )}
+      <section
+        aria-label="직원별 제휴카드 신청 실적"
+        className="mt-6 overflow-x-auto rounded-xl border border-line bg-white"
+      >
+        <table className="w-full text-sm">
+          <caption className="border-b border-line px-4 py-3 text-left text-sm font-bold text-ink">
+            {sheet} 직원별 제휴카드 신청 실적
+            <span className="ml-2 text-xs font-normal text-ink-muted">
+              실력지표제외 X 판매 중 제카(AE) O
+            </span>
+          </caption>
+          <thead className="bg-zinc-50 text-xs text-ink-sub">
+            <tr>
+              <th scope="col" className="px-3 py-2.5 text-left font-semibold">직원명</th>
+              <th scope="col" className="px-3 py-2.5 text-right font-semibold">신청 건수</th>
+              <th scope="col" className="px-3 py-2.5 text-right font-semibold">신청 인원</th>
+              <th scope="col" className="px-3 py-2.5 text-right font-semibold">모수(판매)</th>
+              <th scope="col" className="px-3 py-2.5 text-right font-semibold">신청률</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line tabular-nums">
+            {cardTable.rows.map((r) => (
+              <tr key={r.staff}>
+                <th scope="row" className="px-3 py-2.5 text-left font-semibold whitespace-nowrap text-ink">
+                  {r.staff}
+                </th>
+                <td className="px-3 py-2.5 text-right text-ink">{r.card}건</td>
+                <td className="px-3 py-2.5 text-right text-ink">{r.people}명</td>
+                <td className="px-3 py-2.5 text-right text-ink-sub">{r.base}건</td>
+                <td className="px-3 py-2.5 text-right text-ink-sub">{rate(r.card, r.base)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot className="border-t-2 border-line bg-brand-soft/40 font-bold tabular-nums">
+            <tr>
+              <th scope="row" className="px-3 py-2.5 text-left text-ink">
+                {staff ? `${staff} 합계` : "전체"}
+              </th>
+              <td className="px-3 py-2.5 text-right text-ink">{cardTable.total.card}건</td>
+              <td className="px-3 py-2.5 text-right text-ink">{cardTable.total.people}명</td>
+              <td className="px-3 py-2.5 text-right text-ink-sub">{cardTable.total.base}건</td>
+              <td className="px-3 py-2.5 text-right text-ink-sub">{rate(cardTable.total.card, cardTable.total.base)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </section>
+
+      <p className="mt-3 text-xs text-ink-muted">
+        제휴카드 = 실력지표제외 X 판매 중 제카(AE열)가 O 인 판매 (판매보고 &lsquo;제카 : 카드사&rsquo;, 카드실적 메뉴와 같은 기준).
+        신청 건수는 판매 행 기준, 신청 인원은 같은 고객(고객명+CTN)을 한 번만 셉니다. 카드실적 검수(AG열 등록)는
+        신청 이후 확인 상태라 집계에 쓰지 않고 목록에 상태만 표시합니다.
+      </p>
       <p className="mt-3 text-xs text-ink-muted">
         실력지표는 장표를 읽기만 합니다. 실력지표제외(F열)가 X 인 고객만
         대상이며, 스초는 그중 모델명이 S·F·AIP 로 시작하는 고객(스초 모수{" "}
@@ -288,6 +370,32 @@ function CustomerList({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
           readOnly
           onClose={() => setSelectedRow(null)}
         />
+      )}
+    </>
+  );
+}
+
+function rate(part: number, whole: number): string {
+  return whole > 0 ? `${Math.round((part / whole) * 1000) / 10}%` : "-";
+}
+
+/** 제휴카드: 신청이면 카드 종류(AF)와 카드실적 검수(AG) 상태 */
+function CardMark({ sale, prefix = false }: { sale: SheetSale; prefix?: boolean }) {
+  const on = hasAllianceCard(sale);
+  const checked = sale.cardChecked.trim().toUpperCase() === "O";
+  return (
+    <>
+      <Mark on={on} />
+      {prefix && "제휴카드 "}
+      {on ? (
+        <>
+          {cardName(sale)}
+          <span className="ml-1 text-xs text-ink-muted">
+            ({checked ? "검수완료" : "검수전"})
+          </span>
+        </>
+      ) : (
+        "미신청"
       )}
     </>
   );
