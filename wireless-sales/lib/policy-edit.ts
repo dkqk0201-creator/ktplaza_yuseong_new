@@ -181,6 +181,35 @@ export function changeDelta(before: PolicyValues, change: PolicyChange): Record<
   return d;
 }
 
+/* ── 그외(스팟제외) 정책명 (2026-11-30) ───────────────────
+ * S열에는 금액만, 정책명은 장표의 별도 시트 "그외정책명"(판매당 1행). 정책명이 여러 개여도 그외 금액은 총금액 1번.
+ * 정책명만 바꾸면 금액·예산은 그대로. */
+export const OTHER_NAME_SHEET = "그외정책명";
+export const OTHER_NAME_MAX = 200;
+
+/** 정책명 정리: 쉼표로 나눠 공백 정리·빈 것·중복 제거 → "A, B". 형식 문제면 null (Apps Script wsOnameNormalize_ 와 같은 규칙) */
+export function normalizeOtherNames(text: string): string | null {
+  if (text.length > OTHER_NAME_MAX || /[\r\n\t]/.test(text)) return null;
+  const parts = text.split(/[,，]/).map((x) => x.trim().replace(/\s+/g, " ")).filter(Boolean);
+  const out: string[] = [];
+  for (const p of parts) {
+    if (p.length > 40) return null;
+    if (!out.includes(p)) out.push(p);
+  }
+  return out.length > 10 ? null : out.join(", ");
+}
+
+export function otherNameList(name: string): string[] {
+  return name ? name.split(", ").filter(Boolean) : [];
+}
+
+/** 판매(월 시트·행) → 정책명 (조회 결과) */
+export interface OtherNameEntry {
+  sheet: string;
+  row: number;
+  name: string;
+}
+
 /* ── 저장 요청 ─────────────────────────────────────────── */
 
 export interface PolicyEditItem {
@@ -197,9 +226,12 @@ export interface PolicyEditItem {
   before: Record<PolicyKey, string>;
   /** 바꿀 항목만 (정수 원) */
   after: PolicyChange;
+  /** 그외 정책명: 화면에서 본 값 / 바꿀 값 (afterName 이 없으면 정책명은 그대로) */
+  beforeName?: string;
+  afterName?: string;
 }
 
-export function toEditItem(sale: PolicySale, change: PolicyChange): PolicyEditItem {
+export function toEditItem(sale: PolicySale, change: PolicyChange, name?: { before: string; after: string }): PolicyEditItem {
   const v = policyValues(sale);
   const raw = (n: number | null) => (n === null ? "" : String(n));
   return {
@@ -213,6 +245,7 @@ export function toEditItem(sale: PolicySale, change: PolicyChange): PolicyEditIt
     saleId: sale.saleId ?? "",
     before: { benefit: raw(v.benefit), other: raw(v.other), second: raw(v.second) },
     after: { ...change },
+    ...(name && name.after !== name.before ? { beforeName: name.before, afterName: name.after } : {}),
   };
 }
 
@@ -247,8 +280,17 @@ export function parseEditItem(raw: unknown): PolicyEditItem | null {
     after[f.key] = av;
   }
   for (const k of Object.keys(a)) if (!POLICY_FIELDS.some((f) => f.key === k)) return null;
-  if (Object.keys(after).length === 0) return null;
-  return { sheet, row, no, activatedAt, customer, ctn, model, saleId, before, after };
+  // 그외 정책명 (선택): 둘 다 있어야 하고 형식이 맞아야
+  let names: { beforeName: string; afterName: string } | null = null;
+  if (o.afterName !== undefined || o.beforeName !== undefined) {
+    if (typeof o.afterName !== "string" || typeof o.beforeName !== "string") return null;
+    const an = normalizeOtherNames(o.afterName);
+    const bn = normalizeOtherNames(o.beforeName);
+    if (an === null || bn === null) return null;
+    if (an !== bn) names = { beforeName: bn, afterName: an };
+  }
+  if (Object.keys(after).length === 0 && !names) return null;
+  return { sheet, row, no, activatedAt, customer, ctn, model, saleId, before, after, ...(names ?? {}) };
 }
 
 export interface PolicyEditItemResult {
@@ -277,6 +319,8 @@ export interface PolicyEditHistoryEntry {
   second: number;
   other: number;
   benefit: number;
+  /** 그외 정책명을 바꾼 판매 수 */
+  names: number;
   status: string;
 }
 

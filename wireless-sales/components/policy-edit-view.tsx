@@ -10,6 +10,8 @@ import {
   changesFromInput,
   groupPolicy,
   newPolicyEditId,
+  normalizeOtherNames,
+  otherNameList,
   policyTotal,
   policyValues,
   queryError,
@@ -25,7 +27,7 @@ import {
   type PolicyQuery,
   type PolicySale,
 } from "@/lib/policy-edit";
-import { fetchPolicyEditHistory, postPolicyEditApply, postPolicyEditUndo } from "@/lib/policy-edit-api";
+import { fetchOtherNames, fetchPolicyEditHistory, postPolicyEditApply, postPolicyEditUndo } from "@/lib/policy-edit-api";
 import { monthDayText } from "@/lib/sale-display";
 import { monthsInRange, normalizeModel } from "@/lib/spot-bulk";
 
@@ -41,6 +43,10 @@ import { monthsInRange, normalizeModel } from "@/lib/spot-bulk";
 type Inputs = Partial<Record<PolicyKey, string>>;
 interface Edit {
   inputs: Inputs;
+  /** 그외 정책명 입력 (undefined = 손대지 않음) */
+  nameInput?: string;
+  /** 정리된 새 정책명 (지금과 다를 때만) */
+  nameChange?: string;
   /** [변경 확인]을 눌러 저장 대상에 넣은 상태 */
   confirmed: boolean;
   change: PolicyChange;
@@ -85,6 +91,9 @@ export function PolicyEditView() {
   const [result, setResult] = useState<PolicyEditApplyResult | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [historyKey, setHistoryKey] = useState(0);
+  // 그외(스팟제외) 정책명 (판매 월 시트:행 → 정책명). 장표의 별도 시트 "그외정책명"에서 읽음
+  const [names, setNames] = useState<Map<string, string>>(new Map());
+  const [namesError, setNamesError] = useState<string | null>(null);
 
   const models = mode === "all" ? [] : [...new Set(modelsText.split(/[,，\n]/).map(normalizeModel).filter(Boolean))];
   // 화면 순서(고객혜택·그외·2ND)대로 정리해 조건에 넣는다
@@ -115,6 +124,17 @@ export function PolicyEditView() {
     }
     setModelSuggestions((cur) => [...cur, ...sales.map((s) => s.model)]);
     const { rows, invalidDate, policyUnclear } = selectPolicySales(sales, q);
+    const sheets = [...new Set(rows.map((s) => s.sheet))].slice(0, 4);
+    if (sheets.length > 0) {
+      const nr = await fetchOtherNames(sheets);
+      if (nr.ok) {
+        setNames(new Map((nr.names ?? []).map((x) => [`${x.sheet}:${x.row}`, x.name])));
+        setNamesError(null);
+      } else {
+        setNames(new Map());
+        setNamesError(nr.message);
+      }
+    } else setNames(new Map());
     setQueried({ query: q, rows, invalidDate, policyUnclear });
     setLoad({ status: "idle" });
   }
@@ -131,9 +151,10 @@ export function PolicyEditView() {
 
   const byKey = useMemo(() => new Map(queried?.rows.map((s) => [saleKeyOf(s), s]) ?? []), [queried]);
   const pending = [...edits.entries()]
-    .filter(([k, e]) => e.confirmed && byKey.has(k) && Object.keys(e.change).length > 0)
-    .map(([k, e]) => ({ sale: byKey.get(k)!, change: e.change }));
-  const pendingSig = JSON.stringify(pending.map((p) => [saleKeyOf(p.sale), p.change]));
+    .filter(([k, e]) => e.confirmed && byKey.has(k) && (Object.keys(e.change).length > 0 || e.nameChange !== undefined))
+    .map(([k, e]) => ({ sale: byKey.get(k)!, change: e.change, name: e.nameChange !== undefined ? { before: names.get(k) ?? "", after: e.nameChange } : undefined }));
+  const pendingSig = JSON.stringify(pending.map((p) => [saleKeyOf(p.sale), p.change, p.name]));
+  const nameCount = pending.filter((p) => p.name).length;
   // 같은 수정 묶음이면 같은 요청 ID → 두 번 눌러도 두 번 저장되지 않는다
   const requestId = useMemo(() => newPolicyEditId(), [pendingSig]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -150,7 +171,18 @@ export function PolicyEditView() {
       const next = new Map(cur);
       const e = next.get(key) ?? { inputs: initialInputs(sale), confirmed: false, change: {} };
       const inputs = { ...e.inputs, [field]: text };
-      next.set(key, { inputs, confirmed: false, change: changesFromInput(policyValues(sale), inputs).change });
+      next.set(key, { ...e, inputs, confirmed: false, change: changesFromInput(policyValues(sale), inputs).change });
+      return next;
+    });
+  }
+
+  function setNameInput(key: string, sale: PolicySale, text: string) {
+    setEdits((cur) => {
+      const next = new Map(cur);
+      const e = next.get(key) ?? { inputs: initialInputs(sale), confirmed: false, change: {} };
+      const norm = normalizeOtherNames(text);
+      const now = names.get(key) ?? "";
+      next.set(key, { ...e, nameInput: text, nameChange: norm !== null && norm !== now ? norm : undefined, confirmed: false });
       return next;
     });
   }
@@ -160,9 +192,10 @@ export function PolicyEditView() {
     if (!e) return;
     const { change, error } = changesFromInput(policyValues(sale), e.inputs);
     if (error) return;
+    if (e.nameInput !== undefined && normalizeOtherNames(e.nameInput) === null) return;
     setEdits((cur) => {
       const next = new Map(cur);
-      if (Object.keys(change).length === 0) next.delete(key);
+      if (Object.keys(change).length === 0 && e.nameChange === undefined) next.delete(key);
       else next.set(key, { ...e, change, confirmed: true });
       return next;
     });
@@ -184,7 +217,9 @@ export function PolicyEditView() {
       setSaveError(`한 번에 ${POLICY_EDIT_MAX_ITEMS}건까지 저장할 수 있습니다.`);
       return;
     }
-    const lines = POLICY_FIELDS.map((f) => `· ${f.label}(${f.letter}열) ${signed(totals[f.key])}`).join("\n");
+    const lines =
+      POLICY_FIELDS.map((f) => `· ${f.label}(${f.letter}열) ${signed(totals[f.key])}`).join("\n") +
+      (nameCount > 0 ? `\n· 그외 정책명 변경 ${nameCount}건 (금액·예산 변화 없음)` : "");
     const ok = window.confirm(
       `정책 확보금액 수정을 저장할까요?\n\n수정 판매 ${pending.length}건\n${lines}\n· 총 확보금액 변경 ${signed(totals.total)}\n\n` +
         "장표 R·S·T 칸에 바로 반영되고, 판매의 총 확보금액(N열)·최종 남은 예산과 매장 총예산이 같은 금액만큼 바뀝니다.\n변경 전 금액은 이력에 남아 되돌릴 수 있습니다.",
@@ -192,7 +227,7 @@ export function PolicyEditView() {
     if (!ok) return;
     setSaving(true);
     setSaveError(null);
-    const res = await postPolicyEditApply(requestId, pending.map((p) => toEditItem(p.sale, p.change)));
+    const res = await postPolicyEditApply(requestId, pending.map((p) => toEditItem(p.sale, p.change, p.name)));
     setSaving(false);
     if (!res.ok || !res.result) {
       setSaveError(res.message);
@@ -352,6 +387,11 @@ export function PolicyEditView() {
               <span className="font-semibold text-amber-700"> · 금액 확인 필요 {formatNumber(queried.policyUnclear.length)}건 (아래)</span>
             )}
           </p>
+          {namesError && (
+            <p role="alert" className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800">
+              그외 정책명을 불러오지 못해 정책명 표시·수정을 잠시 막았습니다 (금액 조회·수정은 그대로 가능): {namesError}
+            </p>
+          )}
           {queried.rows.length === 0 ? (
             <p className="px-4 py-6 text-center text-sm text-ink-sub">조건에 맞는 판매가 없습니다.</p>
           ) : (
@@ -405,6 +445,7 @@ export function PolicyEditView() {
                               {staged && e!.change[f.key] !== undefined && (
                                 <span className="block text-xs font-semibold text-amber-800">→ {formatNumber(e!.change[f.key]!)}원</span>
                               )}
+                              {f.key === "other" && <OtherNameCell amount={v.other} name={names.get(key) ?? ""} pendingName={staged ? e!.nameChange : undefined} unavailable={!!namesError} />}
                             </td>
                           ))}
                           <td className="px-2 py-2 text-right whitespace-nowrap font-semibold">
@@ -429,6 +470,9 @@ export function PolicyEditView() {
                               <EditBox
                                 sale={s}
                                 edit={edits.get(key)}
+                                currentName={names.get(key) ?? ""}
+                                namesError={namesError}
+                                onName={(text) => setNameInput(key, s, text)}
                                 onInput={(field, text) => setInput(key, s, field, text)}
                                 onConfirm={() => confirmEdit(key, s)}
                                 onCancel={() => cancelEdit(key)}
@@ -503,6 +547,7 @@ export function PolicyEditView() {
               <div>
                 <dt className="text-xs text-ink-sub">총 확보금액 변경 (= 매장 총예산 변경)</dt>
                 <dd className="font-bold tabular-nums"><Delta value={totals.total} /></dd>
+                {nameCount > 0 && <dd className="text-xs text-ink-sub">그외 정책명 변경 {formatNumber(nameCount)}건 (금액 변화 없음)</dd>}
               </div>
             </dl>
             {saveError && (
@@ -564,15 +609,35 @@ function signed(n: number): string {
   return `${n > 0 ? "+" : n < 0 ? "−" : ""}${formatNumber(Math.abs(n))}원`;
 }
 
+function OtherNameCell({ amount, name, pendingName, unavailable }: { amount: number | null; name: string; pendingName?: string; unavailable: boolean }) {
+  if (unavailable) return null;
+  return (
+    <span className="block max-w-[12rem] truncate text-[11px] whitespace-normal">
+      {name ? (
+        <span className="text-ink-sub" title={name}>{otherNameList(name).join(" · ")}</span>
+      ) : (amount ?? 0) > 0 ? (
+        <span className="font-semibold text-amber-700">정책명 미입력</span>
+      ) : null}
+      {pendingName !== undefined && <span className="block font-semibold text-amber-800">→ {pendingName || "(정책명 지움)"}</span>}
+    </span>
+  );
+}
+
 function EditBox({
   sale,
   edit,
+  currentName,
+  namesError,
+  onName,
   onInput,
   onConfirm,
   onCancel,
 }: {
   sale: PolicySale;
   edit: Edit | undefined;
+  currentName: string;
+  namesError: string | null;
+  onName: (text: string) => void;
   onInput: (field: PolicyKey, text: string) => void;
   onConfirm: () => void;
   onCancel: () => void;
@@ -582,6 +647,11 @@ function EditBox({
   const { change, error } = changesFromInput(before, inputs);
   const d = changeDelta(before, change);
   const afterTotal = policyTotal(applied(before, change));
+  const nameText = edit?.nameInput ?? currentName;
+  const nameNorm = normalizeOtherNames(nameText);
+  const nameError = nameNorm === null ? "그외 정책명: 정책명은 쉼표로 10개까지, 한 정책명 40자 이내로 입력해 주세요." : null;
+  const nameChanged = nameNorm !== null && nameNorm !== currentName;
+  const count = Object.keys(change).length + (nameChanged ? 1 : 0);
   return (
     <div className="space-y-2">
       <p className="text-xs text-ink-sub">
@@ -605,6 +675,25 @@ function EditBox({
             <span className="mt-1 block font-normal">
               차액: <Delta value={d[f.key]} /> {change[f.key] !== undefined && <span className="font-semibold text-amber-700">· 변경</span>}
             </span>
+            {f.key === "other" && (
+              <span className="mt-2 block border-t border-line pt-2">
+                그외 정책명 <span className="font-normal">(여러 개는 쉼표로)</span>
+                <span className="mt-0.5 block font-normal">
+                  기존 정책명: <b className="text-ink">{namesError ? "불러오지 못함" : currentName || "정책명 미입력"}</b>
+                </span>
+                <input
+                  aria-label="그외 정책명"
+                  value={nameText}
+                  disabled={!!namesError}
+                  onChange={(e) => onName(e.target.value)}
+                  placeholder="예: 순신규활성화, 특별지원"
+                  className={fieldClass}
+                />
+                <span className="mt-1 block font-normal">
+                  {nameChanged ? <span className="font-semibold text-amber-700">· 정책명 변경 (금액·예산 변화 없음)</span> : "정책명 수와 관계없이 금액은 위 총금액 한 번만"}
+                </span>
+              </span>
+            )}
           </label>
         ))}
       </div>
@@ -612,7 +701,7 @@ function EditBox({
         <span>
           세 정책 확보 합계: <b><Amount value={policyTotal(before)} /></b> → <b><Amount value={afterTotal} /></b> (<Delta value={d.total} />)
         </span>
-        {error && <span className="text-xs font-semibold text-rose-600">{error}</span>}
+        {(error || nameError) && <span className="text-xs font-semibold text-rose-600">{error ?? nameError}</span>}
         <span className="ml-auto flex gap-2">
           <button type="button" onClick={onCancel} className="rounded-lg border border-line bg-white px-3 py-1.5 text-xs font-semibold text-ink hover:bg-zinc-50">
             수정 취소
@@ -620,10 +709,10 @@ function EditBox({
           <button
             type="button"
             onClick={onConfirm}
-            disabled={!!error}
+            disabled={!!error || !!nameError}
             className="rounded-lg bg-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-50"
           >
-            {Object.keys(change).length === 0 ? "변경 없음 (닫기)" : `변경 확인 (${Object.keys(change).length}항목)`}
+            {count === 0 ? "변경 없음 (닫기)" : `변경 확인 (${count}항목)`}
           </button>
         </span>
       </div>
@@ -739,6 +828,7 @@ function PolicyHistory({ refreshKey, onUndone }: { refreshKey: number; onUndone:
               <span className="font-semibold">{h.sales}건 · 총 확보 {signed(h.delta)}</span>
               <span className="text-xs text-ink-muted">
                 고객혜택 {signed(h.benefit)} · 그외 {signed(h.other)} · 2ND연계 {signed(h.second)}
+                {h.names > 0 && ` · 그외 정책명 ${h.names}건`}
               </span>
               <span className={`text-xs font-semibold ${h.status === "적용" ? "text-emerald-700" : "text-ink-sub"}`}>{h.status}</span>
               {h.status !== "되돌림" && (

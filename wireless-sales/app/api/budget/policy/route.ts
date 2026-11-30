@@ -2,6 +2,7 @@ import { requireAuth } from "@/lib/server/auth";
 import { AppsScriptError } from "@/lib/server/apps-script";
 import {
   applyPolicyEditInAppsScript,
+  listOtherNamesFromAppsScript,
   listPolicyEditHistoryFromAppsScript,
   undoPolicyEditInAppsScript,
 } from "@/lib/server/policy-edit";
@@ -12,6 +13,7 @@ import type { PolicyEditResponse } from "@/lib/policy-edit-api";
  * 예산관리 "정책 확보 관리" API (관리자 로그인 필요).
  * 화면 → (이 API, 비밀값은 서버에만) → Apps Script policy-edit.gs → 월 시트 R·S·T 값 + 별도 시트 "정책확보수정이력".
  *   GET  /api/budget/policy                         → 최근 수정 이력 (요청별)
+ *   GET  /api/budget/policy?names=11월,12월          → 그외 정책명 (판매 월 시트·행 → 정책명, 읽기만, 2026-11-30)
  *   POST { op: "apply", requestId, items }          → 수정 저장 (Apps Script 가 잠금 안에서 판매별 재확인)
  *   POST { op: "undo", requestId }                  → 되돌리기 (수정 후 바뀌지 않은 판매만)
  * 조회는 화면이 판매내역 조회 결과로 한다 (저장 없음).
@@ -48,6 +50,18 @@ export async function GET(request: Request) {
   // 로그인 확인이 가장 먼저 (통과 전에는 Apps Script 로 아무것도 보내지 않음)
   const denied = await requireAuth(request);
   if (denied) return denied;
+  const namesParam = new URL(request.url).searchParams.get("names");
+  if (namesParam !== null) {
+    const sheets = [...new Set(namesParam.split(",").map((x) => x.trim()).filter(Boolean))];
+    if (sheets.length === 0 || sheets.length > 4 || sheets.some((x) => !/^(1[0-2]|[1-9])월$/.test(x))) {
+      return reply({ ok: false, message: "조회할 월을 확인해 주세요." }, 400);
+    }
+    try {
+      return reply({ ok: true, message: "", names: await listOtherNamesFromAppsScript(sheets) }, 200);
+    } catch (error) {
+      return failure(error, "그외 정책명 조회");
+    }
+  }
   try {
     return reply({ ok: true, message: "", history: await listPolicyEditHistoryFromAppsScript() }, 200);
   } catch (error) {

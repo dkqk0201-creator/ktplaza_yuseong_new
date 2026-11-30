@@ -6,6 +6,7 @@ import {
   type PolicyEditHistoryEntry,
   type PolicyEditItem,
   type PolicyEditItemResult,
+  type OtherNameEntry,
 } from "@/lib/policy-edit";
 
 /*
@@ -66,8 +67,19 @@ export async function listPolicyEditHistoryFromAppsScript(): Promise<PolicyEditH
       second: num(o.second),
       other: num(o.other),
       benefit: num(o.benefit),
+      names: num(o.names),
       status: shortText(o.status, 10),
     };
+  });
+}
+
+/** 그외 정책명 조회 (읽기만). 정책명 기능 전 Apps Script 면 notDeployed 오류 */
+export async function listOtherNamesFromAppsScript(sheets: string[]): Promise<OtherNameEntry[]> {
+  const data = await postPolicyEdit({ op: "names", sheets }, "Apps Script가 그외 정책명 조회를 거부했습니다.", 60_000);
+  if (!Array.isArray(data.names)) throw new AppsScriptError("rejected", "Apps Script에 그외 정책명 기능이 배포되어 있지 않습니다.", { notDeployed: true });
+  return data.names.slice(0, 5000).map((r) => {
+    const o = (r ?? {}) as Record<string, unknown>;
+    return { sheet: shortText(o.sheet, 4), row: num(o.row), name: shortText(o.name, 200) };
   });
 }
 
