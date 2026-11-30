@@ -14,6 +14,7 @@ import {
   BLANK,
   EMPTY_EXTRA_FILTER,
   matchExtraFilter,
+  modelKey,
   parseWonInput,
   policySecured,
   textOptions,
@@ -144,4 +145,43 @@ test("8) 조회·필터 계산만으로 장표가 바뀌지 않음", async () =>
   textOptions(sales, "model");
   await list();
   assert.equal(JSON.stringify(ss.month().rows), before);
+});
+
+test("9) (대소문자 통합) A17·a17·' A17 ' 은 한 항목, 다른 모델은 합치지 않음, 다른 필터와 동시 적용, 장표 원본 그대로", async () => {
+  const { ss } = setup();
+  const P = PEOPLE;
+  // 모델명 표기만 다른 가짜 판매 12건 (장표 J열에 점장이 직접 적은 것처럼)
+  const models = ["A17", "A17", "A17", "a17", " A17 ", "A175", "a175", "AIP18p", "AIP18P", "A17S", "S26-256G", "s26"];
+  await register(...models.map((_, i) => report(P[i % P.length].name + i, P[i % P.length].ctn.slice(0, -2) + String(10 + i), { date: "10.07", staff: i % 2 ? "이병훈" : "윤기석", benefit: i === 3 ? "12만" : "1만" })));
+  const sh = ss.month();
+  const rows0 = (await list()).map((s) => s.row);
+  models.forEach((m, i) => sh.getRange(rows0[i], COL.J).setValue(m));
+  sh.getRange(rows0[3], COL.K).setValue("베이직");
+  const sales = await list();
+  const before = JSON.stringify(ss.month().rows);
+
+  const opts = textOptions(sales, "model");
+  assert.deepEqual(
+    opts.map((o) => `${o.label}:${o.count}`),
+    ["A17:5", "A175:2", "AIP18P:2", "A17S:1", "s26:1", "S26-256G:1"],
+    "같은 모델은 한 항목·건수 합산, 이름은 많이 쓴 표기 (같으면 대문자)",
+  );
+  assert.equal(new Set(opts.map((o) => o.value)).size, opts.length, "선택지 중복 없음");
+  assert.equal(modelKey(" a17 "), "A17");
+  assert.notEqual(modelKey("A17"), modelKey("A175"));
+  assert.notEqual(modelKey("A17"), modelKey("A17S"));
+
+  const pick = (o: Partial<InspectionExtraFilter>) => sales.filter((s) => matchExtraFilter(s, f(o))).map((s) => s.model).sort();
+  assert.deepEqual(new Set(pick({ model: modelKey("A17") }).map(modelKey)), new Set(["A17"]));
+  assert.equal(pick({ model: modelKey("A17") }).length, 5, "A17 선택 → A17·a17·공백 표기 모두");
+  assert.deepEqual(pick({ model: modelKey("a175") }).sort(), ["A175", "a175"].sort());
+  assert.deepEqual(pick({ model: modelKey("AIP18p") }).sort(), ["AIP18P", "AIP18p"].sort());
+  assert.deepEqual(pick({ model: modelKey("s26") }), ["s26"], "S26-256G 와 합치지 않음");
+  // 다른 필터와 동시 적용: 이병훈 + A17 + 요금제 베이직 + 10만 이상 → a17 판매 1건
+  const combo = sales.filter((s) => s.staff === "이병훈" && matchExtraFilter(s, f({ model: modelKey("A17"), plan: "베이직", min: 100000 })));
+  assert.deepEqual(combo.map((s) => s.model), ["a17"]);
+  // 초기화(빈 조건) = 전체
+  assert.equal(sales.filter((s) => matchExtraFilter(s, EMPTY_EXTRA_FILTER)).length, 12);
+  assert.equal(JSON.stringify(ss.month().rows), before, "장표 원본 모델명 그대로");
+  assert.ok(sales.some((s) => s.model === "a17"), "화면 데이터에도 원본 표기 유지");
 });

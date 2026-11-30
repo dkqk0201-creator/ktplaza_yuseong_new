@@ -74,10 +74,19 @@ export function isExtraFilterActive(f: InspectionExtraFilter): boolean {
 
 const norm = (v: string) => v.replace(/\s+/g, " ").trim();
 
-function matchText(value: string, want: string): boolean {
+/**
+ * 모델명 비교용 키 (2026-11-30): 앞뒤·중복 공백 무시 + 영문 대소문자만 무시 ("a17" = "A17" = " A17 ").
+ * 그 밖의 글자(숫자·한글·하이픈 등)는 그대로라 "A17"·"A175"·"A17S"·"S26-256G" 는 서로 다른 모델.
+ * 화면 비교에만 쓰고 장표의 원본 모델명은 바꾸지 않는다.
+ */
+export function modelKey(value: string): string {
+  return norm(value).toUpperCase();
+}
+
+function matchText(value: string, want: string, key: (v: string) => string = norm): boolean {
   if (!want) return true;
   const v = norm(value);
-  return want === BLANK ? v === "" || v === "-" : v === want;
+  return want === BLANK ? v === "" || v === "-" : key(v) === want;
 }
 
 export function kindAmount(sale: SheetSale, kind: Exclude<PolicyKind, "">): number {
@@ -90,7 +99,7 @@ export function kindAmount(sale: SheetSale, kind: Exclude<PolicyKind, "">): numb
  * 정책 종류 = 그 열 금액이 0 이 아님.
  */
 export function matchExtraFilter(sale: SheetSale, f: InspectionExtraFilter): boolean {
-  if (!matchText(sale.model, f.model)) return false;
+  if (!matchText(sale.model, f.model, modelKey)) return false;
   if (!matchText(sale.plan, f.plan)) return false;
   const total = policySecured(sale).total;
   if (f.secured === "has" && total === 0) return false;
@@ -107,18 +116,31 @@ export interface TextOption {
   count: number;
 }
 
-/** 선택한 월 실제 데이터에서 선택지 (많은 순 → 가나다), 빈칸은 맨 뒤 "(없음)" */
+/**
+ * 선택한 월 실제 데이터에서 선택지 (많은 순 → 가나다), 빈칸은 맨 뒤 "(없음)".
+ * 모델명은 대소문자만 다른 표기를 한 항목으로 합치고 (값 = modelKey), 이름은 가장 많이 쓴 표기 (같으면 대문자 쪽).
+ */
 export function textOptions(sales: readonly SheetSale[], field: "model" | "plan"): TextOption[] {
-  const counts = new Map<string, number>();
+  const key = field === "model" ? modelKey : norm;
+  const groups = new Map<string, { count: number; spellings: Map<string, number> }>();
   let blank = 0;
   for (const s of sales) {
     const v = norm(s[field]);
-    if (!v || v === "-") blank++;
-    else counts.set(v, (counts.get(v) ?? 0) + 1);
+    if (!v || v === "-") {
+      blank++;
+      continue;
+    }
+    const k = key(v);
+    const g = groups.get(k) ?? { count: 0, spellings: new Map<string, number>() };
+    g.count++;
+    g.spellings.set(v, (g.spellings.get(v) ?? 0) + 1);
+    groups.set(k, g);
   }
-  const out = [...counts]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ko"))
-    .map(([value, count]) => ({ value, label: value, count }));
+  const labelOf = (g: { spellings: Map<string, number> }) =>
+    [...g.spellings].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))[0][0];
+  const out = [...groups]
+    .map(([value, g]) => ({ value, label: labelOf(g), count: g.count }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "ko"));
   if (blank) out.push({ value: BLANK, label: field === "model" ? "(모델명 없음)" : "(요금제 없음)", count: blank });
   return out;
 }
