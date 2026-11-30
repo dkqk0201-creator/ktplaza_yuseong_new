@@ -369,7 +369,7 @@ function InspectionList({
         <>
           {/* PC: 표 */}
           <div className="hidden overflow-x-auto rounded-xl border border-line bg-white md:block">
-            <table className="w-full min-w-[1040px] text-sm">
+            <table className="w-full min-w-[1000px] text-sm">
               <thead className="border-b border-line bg-zinc-50 text-xs text-ink-sub">
                 <tr>
                   {[
@@ -390,7 +390,7 @@ function InspectionList({
                   ].map((h) => (
                     <th
                       key={h}
-                      className={`px-2 py-3 font-semibold whitespace-nowrap ${h === "정책 확보" || h === "충청/스팟" ? "text-right" : "text-left"}`}
+                      className={`px-1.5 py-3 font-semibold whitespace-nowrap ${h === "정책 확보" || h === "충청/스팟" ? "text-right" : "text-left"}`}
                     >
                       {h}
                     </th>
@@ -408,7 +408,7 @@ function InspectionList({
                       onClick={() => setSelectedRow(sale.row)}
                       className="cursor-pointer hover:bg-zinc-50"
                     >
-                      <td className="px-2 py-3 text-ink-muted tabular-nums">
+                      <td className="px-1.5 py-3 text-ink-muted tabular-nums">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -421,28 +421,28 @@ function InspectionList({
                           {sale.no || "-"}
                         </button>
                       </td>
-                      <td className="px-2 py-3 whitespace-nowrap text-ink-sub tabular-nums">
+                      <td className="px-1.5 py-3 whitespace-nowrap text-ink-sub tabular-nums">
                         {monthDayText(sale.activatedAt)}
                       </td>
-                      <td className="px-2 py-3 whitespace-nowrap text-ink">
+                      <td className="px-1.5 py-3 whitespace-nowrap text-ink">
                         {sale.staff || "-"}
                       </td>
-                      <td className="px-2 py-3 font-medium whitespace-nowrap text-ink">
+                      <td className="px-1.5 py-3 font-medium whitespace-nowrap text-ink">
                         {sale.customer || "-"}
                       </td>
-                      <td className="px-2 py-3 whitespace-nowrap text-ink-sub tabular-nums">
+                      <td className="px-1.5 py-3 whitespace-nowrap text-ink-sub tabular-nums">
                         {sale.ctn ? maskedCtn(sale.ctn) : "-"}
                       </td>
-                      <td className="px-2 py-3 whitespace-nowrap text-ink-sub">
+                      <td className="px-1.5 py-3 whitespace-nowrap text-ink-sub">
                         {sale.category || "-"}
                       </td>
-                      <td className="max-w-[140px] truncate px-2 py-3 whitespace-nowrap text-ink" title={sale.model}>
+                      <td className="max-w-[140px] truncate px-1.5 py-3 whitespace-nowrap text-ink" title={sale.model}>
                         {sale.model || "-"}
                       </td>
-                      <td className="max-w-[120px] truncate px-2 py-3 whitespace-nowrap text-ink-sub" title={sale.plan}>
+                      <td className="max-w-[120px] truncate px-1.5 py-3 whitespace-nowrap text-ink-sub" title={sale.plan}>
                         {sale.plan || "-"}
                       </td>
-                      <td className="px-2 py-3 text-right whitespace-nowrap">
+                      <td className="px-1.5 py-3 text-right whitespace-nowrap">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -456,19 +456,19 @@ function InspectionList({
                           <Money value={policy.total} /> <span className="text-xs text-ink-muted">{open ? "▴" : "▾"}</span>
                         </button>
                       </td>
-                      <td className="px-2 py-3 text-right font-semibold whitespace-nowrap">
+                      <td className="px-1.5 py-3 text-right font-semibold whitespace-nowrap">
                         <Money value={spotAmount(sale)} />
                       </td>
-                      <td className="px-2 py-3 whitespace-nowrap">
+                      <td className="px-1.5 py-3 whitespace-nowrap">
                         <AddonMark sale={sale} />
                       </td>
-                      <td className="px-2 py-3">
+                      <td className="px-1.5 py-3">
                         <OXMark value={sale.inspected} />
                       </td>
-                      <td className="px-2 py-3">
+                      <td className="px-1.5 py-3">
                         <OXMark value={sale.paid} />
                       </td>
-                      <td className="px-2 py-3">
+                      <td className="px-1.5 py-3">
                         <span className="flex flex-wrap gap-1">
                           <StatusBadge tone={status === "done" ? "good" : "warn"}>
                             {STATUS_TEXT[status]}
