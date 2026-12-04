@@ -32,6 +32,27 @@ async function call(init: RequestInit): Promise<SpotBulkResponse> {
   }
 }
 
+export interface SpotEntryChange {
+  sheet: string;
+  row: number;
+  no: string;
+  activatedAt: string;
+  customer: string;
+  ctn: string;
+  spot: number;
+  amount: number | null;
+  beforeTotal: number;
+  beforeNote: string;
+}
+
+export function postSpotEntryChange(change: SpotEntryChange) {
+  return call({
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ op: "change-entry", ...change }),
+  });
+}
+
 export const fetchSpotBulkHistory = () => call({ method: "GET" });
 
 export function postSpotBulkApply(requestId: string, conditions: SpotCondition[], items: SpotBulkItem[]) {

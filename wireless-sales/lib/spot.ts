@@ -73,6 +73,38 @@ export function parseSpotNote(note: string | undefined): ParsedSpotNote {
   return { entries, bare, unparsed };
 }
 
+/** 한 번호의 모든 메모 줄을 바꾸고 해당 금액 차이만 O열에 적용한다. */
+export function changeSpotEntry(note: string, total: number, spot: number, amount: number | null) {
+  const parsed = parseSpotNote(note);
+  const explicitTotal = parsed.entries.reduce((sum, entry) => sum + entry.amount, 0);
+  const targetBare = parsed.bare.includes(spot);
+  const inferred = total - explicitTotal;
+  if (targetBare && (parsed.bare.length !== 1 || inferred <= 0)) return null;
+
+  const entries = parsed.entries.filter((entry) => entry.spot === spot);
+  if (!targetBare && entries.length === 0) return null;
+  const previous = entries.reduce((sum, entry) => sum + entry.amount, targetBare ? inferred : 0);
+  const afterTotal = total - previous + (amount ?? 0);
+  if (!Number.isSafeInteger(afterTotal)) return null;
+
+  const lines = note.split(/\r?\n/);
+  const kept: string[] = [];
+  let replaced = false;
+  for (const line of lines) {
+    const match = BARE.exec(line.trim()) ?? LINE.exec(line.trim());
+    if (Number(match?.[1]) !== spot || (match?.[2] !== undefined && parseSpotAmount(match[2]) === null)) {
+      kept.push(line);
+      continue;
+    }
+    if (!replaced && amount !== null) {
+      const label = /^\s*(스\s*팟|충\s*청|spot)/i.exec(line)?.[1] ?? "충청";
+      kept.push(`${label}${spot} ${amount}원`);
+    }
+    replaced = true;
+  }
+  return { afterTotal, afterNote: kept.join("\n"), previous };
+}
+
 export type SpotCheckStatus = "ok" | "mismatch" | "missingNote";
 
 export interface SpotCheck {

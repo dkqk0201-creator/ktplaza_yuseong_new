@@ -83,3 +83,8 @@ export async function undoSpotBulkInAppsScript(requestId: string): Promise<{ res
     message: shortText(data.message),
   };
 }
+
+export async function changeSpotEntryInAppsScript(payload: Record<string, unknown>): Promise<string> {
+  const data = await postSpotBulk({ ...payload, op: "change-entry" }, "충청 금액을 변경하지 못했습니다.");
+  return shortText(data.message);
+}

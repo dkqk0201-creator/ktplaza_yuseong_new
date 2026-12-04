@@ -2,11 +2,13 @@ import { requireAuth } from "@/lib/server/auth";
 import { AppsScriptError } from "@/lib/server/apps-script";
 import {
   applySpotBulkInAppsScript,
+  changeSpotEntryInAppsScript,
   listSpotBulkHistoryFromAppsScript,
   undoSpotBulkInAppsScript,
 } from "@/lib/server/spot-bulk";
 import {
   SPOT_BULK_MAX_CONDITIONS,
+  SPOT_AMOUNT_MAX,
   SPOT_BULK_MAX_ITEMS,
   SPOT_ID_RE,
   normalizeModel,
@@ -15,6 +17,7 @@ import {
   type SpotBulkItem,
   type SpotCondition,
 } from "@/lib/spot-bulk";
+import { changeSpotEntry } from "@/lib/spot";
 import type { SpotBulkResponse } from "@/lib/spot-bulk-api";
 
 /*
@@ -84,6 +87,33 @@ export async function POST(request: Request) {
   } catch {
     return reply({ ok: false, message: "요청 형식이 올바르지 않습니다." }, 400);
   }
+  if (input.op === "change-entry") {
+    const { sheet, row, no, activatedAt, customer, ctn, spot, amount, beforeTotal, beforeNote } = input;
+    const text = (value: unknown, max: number): value is string => typeof value === "string" && value.length <= max;
+    const integer = (value: unknown, min: number, max: number): value is number =>
+      typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
+    if (
+      !text(sheet, 3) || !/^(1[0-2]|[1-9])월$/.test(sheet) || !integer(row, 9, 5000) ||
+      !text(no, 10) || !text(activatedAt, 20) || !text(customer, 50) || !text(ctn, 25) ||
+      (!customer.trim() && !ctn.trim()) || !integer(spot, 1, 999) ||
+      (amount !== null && !integer(amount, 1, SPOT_AMOUNT_MAX)) ||
+      !integer(beforeTotal, -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER) || !text(beforeNote, 2000)
+    ) {
+      return reply({ ok: false, message: "변경할 판매와 충청 금액을 확인해 주세요." }, 400);
+    }
+    const change = changeSpotEntry(beforeNote, beforeTotal, spot, amount);
+    if (!change) return reply({ ok: false, message: "이 번호의 기존 금액을 확인할 수 없습니다. O열 메모의 번호별 금액을 확인해 주세요." }, 409);
+    try {
+      const message = await changeSpotEntryInAppsScript({
+        sheet, row, no, activatedAt, customer, ctn, beforeTotal, beforeNote,
+        afterTotal: change.afterTotal, afterNote: change.afterNote,
+      });
+      return reply({ ok: true, message }, 200);
+    } catch (error) {
+      return failure(error, "고객별 금액 변경");
+    }
+  }
+
   const requestId = typeof input.requestId === "string" ? input.requestId : "";
   if (!SPOT_ID_RE.test(requestId) || (input.op !== "apply" && input.op !== "undo")) {
     return reply({ ok: false, message: "요청 형식이 올바르지 않습니다." }, 400);

@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useFreshSalesData, useSalesData } from "@/components/sales-data-provider";
 import { SalesDataGate, sheetLabel, sheetToYearMonth } from "@/components/sales-data-status";
+import { postSpotEntryChange } from "@/lib/spot-bulk-api";
+import { SPOT_AMOUNT_MAX } from "@/lib/spot-bulk";
 import { SpotBulkPanel } from "@/components/spot-bulk-panel";
 import { CURRENT_SPOT_TERM, spotTerm, type SpotTerm } from "@/lib/spot-term";
 import { EmptyBox, Notice } from "@/components/work-ui";
@@ -23,6 +25,9 @@ import {
 import type { SheetSale } from "@/lib/sheet-record";
 import {
   buildSpotReport,
+  changeSpotEntry,
+  parseSpotAmount,
+  type SpotCustomer,
   spotLabel,
   type SpotCheck,
   type SpotSummary,
@@ -226,7 +231,16 @@ function SpotBody({
         </section>
       )}
 
-      {!addonView && selectedSpot && <SpotCustomers spot={selectedSpot} />}
+      {!addonView && selectedSpot && <SpotCustomers
+        key={selectedSpot.spot}
+        spot={selectedSpot}
+        sheet={sheet}
+        checksByRow={new Map(report.checks.map((check) => [check.sale.row, check]))}
+        onChanged={(message) => {
+          setNotice(message);
+          return invalidate();
+        }}
+      />}
 
       <p className="text-xs leading-relaxed text-ink-muted">
         {term}번호별 합계 = O열 메모에 적힌 번호별 금액의 합 (O열 값을 나누지 않음) ·
@@ -253,7 +267,48 @@ function rowTone(state: AddonState) {
   return state === "missing" ? "bg-rose-50/60" : state === "unclear" ? "bg-amber-50/60" : undefined;
 }
 
-function SpotCustomers({ spot }: { spot: SpotSummary }) {
+function SpotCustomers({ spot, sheet, checksByRow, onChanged }: {
+  spot: SpotSummary;
+  sheet: string;
+  checksByRow: Map<number, SpotCheck>;
+  onChanged: (message: string) => Promise<unknown>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function change(customer: SpotCustomer, remove: boolean) {
+    if (busy) return;
+    const original = checksByRow.get(customer.row);
+    if (!original || !changeSpotEntry(original.sale.spotNote ?? "", original.oAmount, spot.spot, null)) {
+      setError("기존 금액을 확인할 수 없습니다. O열 메모의 번호별 금액을 확인해 주세요.");
+      return;
+    }
+    const label = `${customer.customer || "선택한 고객"} · ${spot.label}`;
+    let amount: number | null = null;
+    if (remove) {
+      if (!window.confirm(`${label} 예산만 삭제할까요?`)) return;
+    } else {
+      const entered = window.prompt(`${label} 새 금액(원)`, String(customer.spotAmount ?? ""));
+      if (entered === null) return;
+      amount = parseSpotAmount(entered);
+      if (amount === null || !Number.isInteger(amount) || amount < 1 || amount > SPOT_AMOUNT_MAX) {
+        setError(`금액을 1원~${formatNumber(SPOT_AMOUNT_MAX)}원으로 입력해 주세요.`);
+        return;
+      }
+    }
+    setError("");
+    setBusy(true);
+    try {
+      const result = await postSpotEntryChange({
+        sheet, row: customer.row, no: String(customer.no ?? ""), activatedAt: customer.activatedAt,
+        customer: customer.customer, ctn: customer.ctn, spot: spot.spot, amount,
+        beforeTotal: original.oAmount, beforeNote: original.sale.spotNote ?? "",
+      });
+      if (result.ok) await onChanged(remove ? `${spot.label} 예산을 삭제했습니다.` : `${spot.label} 금액을 수정했습니다.`);
+      else setError(result.message);
+    } finally {
+      setBusy(false);
+    }
+  }
   const checks = spot.customers.map((c) => ({ c, check: checkAddon(c.addon) }));
   const missingCount = checks.filter((x) => x.check.state === "missing").length;
   const unclearCount = checks.filter((x) => x.check.state === "unclear").length;
@@ -262,7 +317,8 @@ function SpotCustomers({ spot }: { spot: SpotSummary }) {
       aria-label={`${spot.label} 고객 목록`}
       className="overflow-x-auto rounded-xl border border-line bg-white"
     >
-      <table className="w-full min-w-[1040px] text-sm">
+      {error && <p role="alert" className="px-4 py-2 text-sm text-rose-700">{error}</p>}
+      <table className="w-full min-w-[1120px] text-sm">
         <caption className="border-b border-line px-4 py-3 text-left text-sm font-bold text-ink">
           {spot.label} 고객 {spot.count}건
           <span className="ml-2 text-xs font-semibold">
@@ -272,7 +328,7 @@ function SpotCustomers({ spot }: { spot: SpotSummary }) {
             {missingCount === 0 && unclearCount === 0 && <span className="text-emerald-700">부가 모두 입력됨</span>}
           </span>
           <span className="mt-0.5 block text-xs font-normal text-ink-muted">
-            부가서비스 = 장표 AI열(필L/필S) 기록 여부 검수 · 통신사 실제 가입 완료 여부는 아님 · 조회만 하며 장표는 바꾸지 않음
+            부가서비스 = 장표 AI열(필L/필S) 기록 여부 검수 · 통신사 실제 가입 완료 여부는 아님
           </span>
         </caption>
         <thead className="bg-zinc-50 text-xs text-ink-sub">
@@ -284,6 +340,7 @@ function SpotCustomers({ spot }: { spot: SpotSummary }) {
             <th scope="col" className={TH}>부가서비스</th>
             <th scope="col" className={TH}>개통 요금제</th>
             <th scope="col" className={TH}>모델명</th>
+            <th scope="col" className={TH}>{spot.label} 금액</th>
             <th scope="col" className={TH}>조치</th>
           </tr>
         </thead>
@@ -297,7 +354,10 @@ function SpotCustomers({ spot }: { spot: SpotSummary }) {
               <td className={TD}><AddonBadge check={check} /></td>
               <td className={`${TD} max-w-[16rem] truncate`} title={c.plan}><TextOrMissing value={c.plan} /></td>
               <td className={TD}><TextOrMissing value={c.model} /></td>
+              <td className={TD}><Won value={c.spotAmount ?? 0} /></td>
               <td className={TD}>
+                <button type="button" disabled={busy} onClick={() => void change(c, false)} className="mr-2 rounded border border-line px-2 py-1 text-xs font-semibold">수정</button>
+                <button type="button" disabled={busy} onClick={() => void change(c, true)} className="mr-2 rounded border border-rose-200 px-2 py-1 text-xs font-semibold text-rose-700">삭제</button>
                 <AddonCopyButton
                   state={check.state}
                   sale={{ activatedAt: c.activatedAt, customer: c.customer, ctn: c.ctn, staff: c.staff ?? "" }}
