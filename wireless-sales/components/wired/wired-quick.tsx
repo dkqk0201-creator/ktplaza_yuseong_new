@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { copyText } from "@/components/copy-text";
-import { newRequestId, registerWiredSales } from "@/lib/wired/api";
+import { newRequestId, registerWiredSales, type RegisterResult } from "@/lib/wired/api";
 import { monthLabel, findLikelyDuplicate } from "@/lib/wired/calc";
 import { WIRED_REPORT_TEMPLATE, parseWiredReports, type WiredReport } from "@/lib/wired/report";
 import { SALE_TYPES, isSaleType, lineSaleType, splitPolicyNames, wiredInputError, type SaleType, type WiredSale } from "@/lib/wired/types";
@@ -25,19 +25,37 @@ interface Card {
   seller: string;
   /** 판매구분 ("" = 아직 안 고름) */
   saleType: SaleType | "";
-  result?: { ok: boolean; message: string; duplicate?: boolean; sale?: WiredSale };
+  result?: Omit<RegisterResult, "requestId">;
 }
+
+const isUnconfirmed = (card: Card) => card.result?.ok === false && !card.result.notSaved;
 
 export function WiredQuick({ today, staffNames }: { today: string; staffNames: string[] }) {
   const { sales } = useWiredSales();
   const [text, setText] = useState("");
+  const [analyzedText, setAnalyzedText] = useState("");
   const [cards, setCards] = useState<Card[] | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [successCount, setSuccessCount] = useState(0);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [doneMonths, setDoneMonths] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
 
+  const hasUnconfirmed = cards?.some(isUnconfirmed) ?? false;
+  const hasSaved = cards?.some((c) => c.result?.ok) ?? false;
+  const sourceLocked = hasUnconfirmed || hasSaved;
+  const needsAnalysis = text !== analyzedText;
+
+  useEffect(() => {
+    if (!successCount) return;
+    inputRef.current?.focus({ preventScroll: true });
+    inputRef.current?.scrollIntoView({ block: "start" });
+  }, [successCount]);
+
   function analyze() {
+    setAnalyzedText(text);
     const reports = parseWiredReports(text, today, staffNames);
     // 이미 같은 접속번호·접수일·상품 판매가 있으면 처음에는 선택하지 않는다 (확인 후 직접 선택)
     setCards(
@@ -50,6 +68,7 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
       })),
     );
     setNotice(null);
+    setSuccessCount(0);
   }
 
   /** 판매자 선택을 반영한 최종 값과 오류 */
@@ -65,26 +84,51 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
     return { fields, errors };
   };
 
-  const ready = (cards ?? []).filter((c) => c.include && !c.result?.ok && finalOf(c).errors.length === 0);
+  const ready = (needsAnalysis || editingId ? [] : cards ?? []).filter((c) => c.include && !c.result?.ok && finalOf(c).errors.length === 0);
 
   async function register() {
     if (!cards || ready.length === 0 || busy) return;
     if (!window.confirm(`유선 판매 ${ready.length}건을 유선 장표에 등록할까요?\n(무선장표·무선예산에는 저장하지 않습니다)`)) return;
     setBusy(true);
-    const r = await registerWiredSales(ready.map((c) => ({ requestId: c.requestId, sale: finalOf(c).fields })));
-    setBusy(false);
+    const missing = "등록 응답을 확인하지 못했습니다. 같은 요청으로 다시 시도해 주세요.";
+    const r = await registerWiredSales(ready.map((c) => ({ requestId: c.requestId, sale: finalOf(c).fields })))
+      .catch(() => ({ ok: false, message: missing, results: [], notSaved: false }));
     const byId = new Map(r.results.map((x) => [x.requestId, x]));
-    setCards(cards.map((c) => {
-      const x = byId.get(c.requestId);
-      if (!x) return ready.includes(c) && !r.ok && r.results.length === 0 ? { ...c, result: { ok: false, message: r.message } } : c;
-      if (x.sale) putWiredSale(x.sale);
-      return { ...c, result: { ok: x.ok, message: x.message, duplicate: x.duplicate, sale: x.sale } };
-    }));
-    const ok = r.results.filter((x) => x.ok).length;
-    const months = [...new Set(r.results.filter((x) => x.ok && x.sale).map((x) => x.sale!.receivedAt.slice(0, 7)))].sort();
-    setNotice(r.results.length ? `${ok}/${r.results.length}건 처리했습니다.${months.length ? ` 접수월: ${months.map(monthLabel).join(", ")} — 판매내역·예산관리는 접수월 기준으로 조회됩니다.` : ""}` : r.message);
-    setDoneMonths(months);
+    const attempted = new Set(ready.map((c) => c.requestId));
+    const nextCards = cards.map((c) => {
+      if (!attempted.has(c.requestId)) return c;
+      const response = byId.get(c.requestId) ?? {
+        ok: false, message: r.results.length ? missing : r.message || missing,
+        notSaved: r.results.length === 0 && r.notSaved,
+      };
+      // A later rejection cannot establish what happened to an earlier attempt.
+      const result = {
+        ...response,
+        notSaved: response.notSaved && !isUnconfirmed(c),
+        message: response.ok || response.notSaved ? response.message : missing,
+      };
+      if (result.ok && result.sale) putWiredSale(result.sale);
+      return { ...c, result };
+    });
+    setBusy(false);
     void loadWiredSales(true);
+
+    if (ready.every((c) => byId.get(c.requestId)?.ok) && !nextCards.some((c) => c.result && !c.result.ok)) {
+      setText("");
+      setAnalyzedText("");
+      setCards(null);
+      setNotice(null);
+      setDoneMonths([]);
+      setCopied(false);
+      setSuccessCount(nextCards.filter((c) => c.result?.ok).length);
+      return;
+    }
+
+    setCards(nextCards);
+    const confirmed = ready.map((c) => byId.get(c.requestId)).filter((x) => x?.ok);
+    const months = [...new Set(confirmed.flatMap((x) => x?.sale ? [x.sale.receivedAt.slice(0, 7)] : []))].sort();
+    setNotice(r.results.length ? `${confirmed.length}/${ready.length}건 등록 확인. 미확인 또는 실패 건은 카드에서 확인해 주세요.` : (r.notSaved ? r.message : missing));
+    setDoneMonths(months);
   }
 
   return (
@@ -94,6 +138,7 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
           <p className="text-sm font-bold text-ink">카톡 유선 판매보고 붙여넣기</p>
           <button
             type="button"
+            disabled={busy}
             onClick={async () => setCopied(await copyText(WIRED_REPORT_TEMPLATE))}
             className="ml-auto rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-ink-sub hover:border-brand/50"
           >
@@ -101,24 +146,38 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
           </button>
         </div>
         <textarea
+          ref={inputRef}
           aria-label="유선 판매보고 내용"
+          readOnly={busy || sourceLocked}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => { setText(e.target.value); setSuccessCount(0); }}
           rows={12}
           placeholder={WIRED_REPORT_TEMPLATE}
           className="mt-2 w-full rounded-lg border border-line p-3 text-sm leading-relaxed"
         />
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button type="button" onClick={analyze} disabled={!text.trim()} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+          <button type="button" onClick={analyze} disabled={busy || sourceLocked || !text.trim()} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
             판매내용 분석하기
           </button>
-          <span className="text-xs text-ink-muted">분석만으로는 저장되지 않습니다. 여러 보고를 한 번에 붙여넣어도 됩니다. 충청정책은 보고에 적지 않아도 됩니다 (유선 예산관리 &gt; 충청정책 관리).</span>
+          <span className="text-xs text-ink-muted">
+            {hasUnconfirmed && "저장 여부를 확인하지 못한 건이 있어 원본을 잠갔습니다. 화면을 새로고침하지 말고 미확인 카드를 선택해 다시 등록하면 같은 요청 ID로 전송합니다."}
+            {!hasUnconfirmed && hasSaved && "등록 완료 건의 중복을 막기 위해 원본을 잠갔습니다. 미저장이 확인된 건은 해당 카드에서 수정할 수 있습니다."}
+            {!sourceLocked && (cards?.some((c) => c.result?.notSaved)
+              ? "서버가 저장하지 않았습니다. 원본을 수정한 후 판매내용 분석하기를 다시 눌러 주세요."
+              : "분석만으로는 저장되지 않습니다. 여러 보고를 한 번에 붙여넣어도 됩니다. 충청정책은 보고에 적지 않아도 됩니다 (유선 예산관리 > 충청정책 관리).")}
+          </span>
         </div>
       </section>
 
-      {notice && (
+      {successCount > 0 && (
         <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-800">
-          ✓ {notice}
+          유선 판매 {successCount}건을 등록했습니다.
+        </div>
+      )}
+
+      {notice && (
+        <div role="status" className="rounded-lg border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink">
+          {notice}
           {doneMonths.length > 0 && (
             <span className="mt-1.5 flex flex-wrap gap-2">
               {doneMonths.map((m) => (
@@ -139,7 +198,7 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
       {cards && cards.length === 0 && <p className="text-sm text-ink-sub">분석할 보고를 찾지 못했습니다. 양식의 &lsquo;고객명:&rsquo; 줄이 있는지 확인해 주세요.</p>}
 
       {cards && cards.length > 0 && (
-        <>
+        <fieldset disabled={busy} className="min-w-0 space-y-4">
           {cards.map((c, i) => (
             <PreviewCard
               key={c.requestId}
@@ -147,6 +206,23 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
               final={finalOf(c)}
               staffNames={staffNames}
               existing={sales ?? []}
+              onEditing={(editing) => setEditingId(editing ? c.requestId : null)}
+              onCorrect={sourceLocked && c.result?.notSaved && (!editingId || editingId === c.requestId) ? (source) => {
+                const [report, extra] = parseWiredReports(source, today, staffNames);
+                if (!report || extra) return "실패한 판매 보고 1건을 입력해 주세요.";
+                const fields = report.fields;
+                const protectedSales = cards.filter((other) => other.result?.ok || isUnconfirmed(other)).map((other) => other.report.fields);
+                if (findLikelyDuplicate(protectedSales, fields.line, fields.receivedAt, fields.products)) {
+                  return "이미 등록했거나 저장 여부를 확인 중인 판매와 일치합니다.";
+                }
+                setCards(cards.map((other) => other === c ? {
+                  ...c,
+                  report: { ...report, index: c.report.index },
+                  seller: report.sellerUnknown ? "" : fields.seller,
+                  saleType: report.saleTypeUnknown ? "" : fields.saleType,
+                } : other));
+                return null;
+              } : undefined}
               onChange={(next) => setCards(cards.map((x, j) => (j === i ? next : x)))}
             />
           ))}
@@ -156,7 +232,7 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
             </button>
             <span className="text-xs text-ink-muted">오류가 있는 보고는 등록되지 않습니다. 등록한 카드는 다시 등록되지 않습니다.</span>
           </div>
-        </>
+        </fieldset>
       )}
     </div>
   );
@@ -168,15 +244,22 @@ function PreviewCard({
   staffNames,
   existing,
   onChange,
+  onCorrect,
+  onEditing,
 }: {
   card: Card;
   final: { fields: WiredReport["fields"]; errors: string[] };
   staffNames: string[];
   existing: readonly WiredSale[];
   onChange: (c: Card) => void;
+  onCorrect?: (source: string) => string | null;
+  onEditing: (editing: boolean) => void;
 }) {
   const f = final.fields;
+  const [correction, setCorrection] = useState<string | null>(null);
+  const [correctionError, setCorrectionError] = useState<string | null>(null);
   const done = card.result?.ok;
+  const fieldsLocked = done || isUnconfirmed(card);
   const dup = !done && f.line && f.receivedAt ? findLikelyDuplicate(existing, f.line, f.receivedAt, f.products) : undefined;
   const secured = f.kos + f.other + f.spot;
   const savedLines = card.result?.sale?.lines ?? [];
@@ -207,6 +290,24 @@ function PreviewCard({
         )}
         {card.result && !card.result.ok && <span className="text-xs font-semibold text-rose-600">등록 실패: {card.result.message}</span>}
       </div>
+      {onCorrect && (
+        correction === null ? (
+          <button type="button" className="mt-2 text-sm font-semibold text-brand underline" onClick={() => { setCorrection(card.report.source); onEditing(true); }}>
+            실패한 보고 수정
+          </button>
+        ) : (
+          <div className="mt-2 space-y-2">
+            <textarea aria-label="실패한 유선 판매보고 내용" rows={8} className="w-full rounded-lg border border-line p-3 text-sm" value={correction} onChange={(e) => setCorrection(e.target.value)} />
+            <button type="button" className="mr-3 text-sm font-semibold text-brand underline" onClick={() => {
+              const error = onCorrect(correction);
+              setCorrectionError(error);
+              if (!error) { setCorrection(null); onEditing(false); }
+            }}>수정한 보고 분석</button>
+            <button type="button" className="text-sm underline" onClick={() => { setCorrection(null); setCorrectionError(null); onEditing(false); }}>수정 취소</button>
+            {correctionError && <p role="alert" className="text-sm text-rose-600">{correctionError}</p>}
+          </div>
+        )
+      )}
       <div className="mt-2 grid gap-x-6 sm:grid-cols-2">
         <dl className="text-sm">
           {row("고객명", f.customer || blank)}
@@ -214,7 +315,7 @@ function PreviewCard({
           {row(
             "판매자",
             card.report.sellerUnknown || !card.seller ? (
-              <select aria-label="판매자 선택" value={card.seller} onChange={(e) => onChange({ ...card, seller: e.target.value })} className="h-8 rounded-lg border border-rose-300 px-2 text-sm">
+              <select aria-label="판매자 선택" disabled={fieldsLocked} value={card.seller} onChange={(e) => onChange({ ...card, seller: e.target.value })} className="h-8 rounded-lg border border-rose-300 px-2 text-sm">
                 <option value="">선택 ({card.report.fields.seller || "보고에 없음"})</option>
                 {staffNames.map((s) => (
                   <option key={s} value={s}>
@@ -229,7 +330,7 @@ function PreviewCard({
           {row(
             "판매구분",
             card.report.saleTypeUnknown && !done ? (
-              <select aria-label="판매구분 선택" value={card.saleType} onChange={(e) => onChange({ ...card, saleType: e.target.value as SaleType | "" })} className={`h-8 rounded-lg border px-2 text-sm ${card.saleType ? "border-line" : "border-rose-300"}`}>
+              <select aria-label="판매구분 선택" disabled={fieldsLocked} value={card.saleType} onChange={(e) => onChange({ ...card, saleType: e.target.value as SaleType | "" })} className={`h-8 rounded-lg border px-2 text-sm ${card.saleType ? "border-line" : "border-rose-300"}`}>
                 <option value="">선택 (보고에서 못 읽음)</option>
                 {SALE_TYPES.map((t) => (
                   <option key={t} value={t}>

@@ -65,6 +65,7 @@ export async function editWired(req: EditRequest): Promise<
 }
 
 export interface RegisterResult {
+  notSaved?: boolean;
   requestId: string;
   ok: boolean;
   message: string;
@@ -72,18 +73,19 @@ export interface RegisterResult {
   sale?: WiredSale;
 }
 
-export async function registerWiredSales(items: { requestId: string; sale: WiredSaleInput }[]): Promise<{ ok: boolean; message: string; results: RegisterResult[] }> {
+export async function registerWiredSales(items: { requestId: string; sale: WiredSaleInput }[]): Promise<{ ok: boolean; message: string; results: RegisterResult[]; notSaved: boolean }> {
   const r = await post("/api/wired/sales", { items });
   const results = Array.isArray(r.results)
     ? (r.results as Record<string, unknown>[]).map((x) => ({
         requestId: String(x.requestId ?? ""),
         ok: x.ok === true,
         message: String(x.message ?? ""),
+        notSaved: x.notSaved === true,
         duplicate: x.duplicate === true,
         sale: parseWiredSale(x.sale) ?? undefined,
       }))
     : [];
-  return { ok: r.ok, message: r.message, results };
+  return { ok: r.ok, message: r.message, results, notSaved: r.notSaved === true };
 }
 
 export type ChangeRequest =

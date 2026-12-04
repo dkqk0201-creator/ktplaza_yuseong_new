@@ -7,16 +7,16 @@ const WS = process.env.WS_ROOT || path.resolve(here, "../../wireless-sales");
 const MODS = process.env.E2E_NODE_MODULES || "/opt/npm-tools/node_modules";
 const { build } = await import(path.join(MODS, "esbuild/lib/main.js"));
 const find = (base) => ["", ".ts", ".tsx", "/index.ts", "/index.tsx"].map((e) => base + e).find((p) => existsSync(p) && !p.endsWith("/"));
-export async function bundle(outfile) {
+export async function bundle(outfile, entry = "client.tsx") {
   await build({
-    entryPoints: [path.join(here, "client.tsx")],
+    entryPoints: [path.join(here, entry)],
     bundle: true,
     outfile,
     format: "iife",
     jsx: "automatic",
     target: "es2022",
     nodePaths: [MODS],
-    define: { "process.env.NODE_ENV": '"development"' },
+    define: { "process.env.NODE_ENV": '"development"', "process.env": "{}" },
     logLevel: "error",
     plugins: [{
       name: "alias",

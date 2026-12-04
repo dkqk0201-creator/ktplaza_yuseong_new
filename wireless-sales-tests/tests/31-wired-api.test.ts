@@ -122,6 +122,7 @@ test("3) 잘못된 입력은 아무것도 저장하지 않음 (필수값·날짜
   }
   const mixed = await postSales({ items: [{ requestId: rid(), sale: good }, { requestId: rid(), sale: { ...good, line: "abc" } }] });
   assert.equal(mixed.status, 400);
+  assert.equal(mixed.notSaved, true);
   assert.equal(e.wiredSS.ledger().length, 0);
 });
 
@@ -256,6 +257,8 @@ test("9) 저장소 보호: 무선장표 문서·무선 주소를 유선에 연�
   assert.equal(same.status, 503);
   delete process.env.WIRED_APPS_SCRIPT_URL;
   assert.equal((await getSales()).status, 503);
+  const unconfigured = await postSales({ items: [{ requestId: rid(), sale: fieldsOf() }] });
+  assert.equal((unconfigured.results as { notSaved?: boolean }[])[0].notSaved, true);
   process.env.WIRED_APPS_SCRIPT_URL = keep;
   // 유선 주소에서 무선 Apps Script 가 응답하면(handler 다름) 받지 않음
   globalThis.fetch = (async (url: string, init: RequestInit) => {
@@ -263,6 +266,8 @@ test("9) 저장소 보호: 무선장표 문서·무선 주소를 유선에 연�
     return Response.json(String(url) === WIRED_URL ? { ok: true, sales: [] } : e.gas.doPost(b));
   }) as typeof fetch;
   assert.equal((await getSales()).status, 502);
+  const unknown = await postSales({ items: [{ requestId: rid(), sale: fieldsOf() }] });
+  assert.equal((unknown.results as { notSaved?: boolean }[])[0].notSaved, undefined);
 });
 
 test("10) 로그인 없이는 유선 조회·등록·변경·이력 모두 거부, 유선 요청이 Apps Script 로 가지 않음", async () => {
