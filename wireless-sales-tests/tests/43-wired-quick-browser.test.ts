@@ -9,7 +9,8 @@ const modules = process.env.E2E_NODE_MODULES || "/opt/npm-tools/node_modules";
 const { chromium } = createRequire(path.join(modules, "x.js"))("playwright") as typeof import("playwright");
 type Browser = import("playwright").Browser;
 type TestContext = import("node:test").TestContext;
-type Result = { requestId: string; ok: boolean; message?: string; duplicate?: boolean };
+type Result = { requestId: string; ok: boolean; message?: string; duplicate?: boolean; notSaved?: boolean };
+type RejectedBatch = { notSaved: true };
 type Item = { requestId: string; sale: { customer: string } };
 const url = "http://wired-quick.test/wired/quick";
 const dir = mkdtempSync(path.join(os.tmpdir(), "wired-quick-"));
@@ -43,7 +44,7 @@ const report = (n: number) => [
 async function screen(
   t: TestContext,
   viewport = { width: 1280, height: 720 },
-  respond: (items: Item[], attempt: number) => Result[] | null = (items) =>
+  respond: (items: Item[], attempt: number) => Result[] | RejectedBatch | null = (items) =>
     items.map(({ requestId }) => ({ requestId, ok: true })),
 ) {
   const page = await browser.newPage({ viewport });
@@ -65,6 +66,9 @@ async function screen(
     calls.push(items);
     const results = respond(items, calls.length);
     if (!results) return route.abort();
+    if (!Array.isArray(results)) {
+      return route.fulfill({ status: 400, json: { ok: false, message: "저장 전 검증 실패", ...results } });
+    }
     const ok = results.length === items.length && results.every((r) => r.ok);
     return route.fulfill({ status: ok ? 200 : 207, json: { ok, results, message: "모의 등록 응답" } });
   });
@@ -146,7 +150,7 @@ test("유선 간편등록: 일부 저장된 경우 실패한 판매만 전송한
   );
   const text = await ui.prepare(report(1), report(2));
   await ui.register(2).click();
-  await ui.cards.getByText("등록 실패: 모의 실패").waitFor();
+  await ui.cards.getByText(/등록 응답을 확인하지 못했습니다/).waitFor();
   assert.equal(await ui.input.inputValue(), text);
   assert.equal(await ui.cards.count(), 2);
   assert.ok(await ui.select.nth(0).isDisabled());
@@ -168,4 +172,68 @@ test("유선 간편등록: 응답이 누락된 요청은 성공으로 간주하�
   await ui.register(1).click();
   await ui.reset(2);
   assert.deepEqual(ui.calls[1], [ui.calls[0][1]]);
+});
+
+test("유선 간편등록: 저장 전 검증 실패 후 원본 수정 및 재분석이 가능하다", async (t) => {
+  const ui = await screen(t, undefined, (items, attempt) =>
+    attempt === 1 ? { notSaved: true } : items.map(({ requestId }) => ({ requestId, ok: true })),
+  );
+  await ui.prepare(report(1));
+  await ui.register(1).click();
+  await ui.cards.getByText("등록 실패: 저장 전 검증 실패").waitFor();
+  assert.ok(await ui.input.isEditable());
+  await ui.input.fill(report(2));
+  assert.ok(await ui.register(0).isDisabled(), "수정 전의 분석 결과는 전송하지 않음");
+  await ui.analyze.click();
+  await ui.register(1).click();
+  await ui.reset(1);
+  assert.equal(ui.calls[1][0].sale.customer, "가짜유선고객2");
+  assert.notEqual(ui.calls[1][0].requestId, ui.calls[0][0].requestId);
+});
+
+test("유선 간편등록: 일부 성공 후 미저장이 확인된 카드만 수정하여 전송한다", async (t) => {
+  const ui = await screen(t, undefined, (items, attempt) =>
+    items.map(({ requestId }, index) => ({
+      requestId, ok: attempt > 1 || index === 0, notSaved: attempt === 1 && index === 1, message: "모의 응답",
+    })),
+  );
+  await ui.prepare(report(1), report(2));
+  await ui.register(2).click();
+  await ui.cards.getByText("등록 실패: 모의 응답").waitFor();
+  assert.ok(!(await ui.input.isEditable()));
+  assert.ok(await ui.select.first().isDisabled());
+  await ui.page.getByRole("button", { name: "실패한 보고 수정" }).click();
+  const correction = ui.page.getByRole("textbox", { name: "실패한 유선 판매보고 내용" });
+  assert.match(await correction.inputValue(), /가짜유선고객2/);
+  const apply = ui.page.getByRole("button", { name: "수정한 보고 분석" });
+  await correction.fill(report(1));
+  await apply.click();
+  await ui.page.getByRole("alert").filter({ hasText: /이미 등록했거나/ }).waitFor();
+  assert.ok(await ui.register(0).isDisabled());
+  await correction.fill(report(3));
+  await apply.click();
+  await ui.register(1).click();
+  await ui.reset(2);
+  assert.equal(ui.calls[1].length, 1);
+  assert.equal(ui.calls[1][0].requestId, ui.calls[0][1].requestId);
+  assert.equal(ui.calls[1][0].sale.customer, "가짜유선고객3");
+});
+
+test("유선 간편등록: 통신 실패 뒤 검증 거부가 와도 기존 미확인 상태와 요청을 유지한다", async (t) => {
+  const ui = await screen(t, undefined, ([item], attempt) => {
+    if (attempt === 1) return null;
+    if (attempt === 2) return { notSaved: true };
+    return [{ requestId: item.requestId, ok: true, duplicate: true }];
+  });
+  await ui.prepare(report(1));
+  await ui.register(1).click();
+  await ui.page.getByText(/화면을 새로고침하지 말고/).waitFor();
+  await ui.register(1).click();
+  await ui.cards.getByText("등록 실패: 저장 전 검증 실패").waitFor();
+  assert.ok(!(await ui.input.isEditable()));
+  assert.ok(await ui.analyze.isDisabled());
+  assert.equal(await ui.page.getByRole("button", { name: "실패한 보고 수정" }).count(), 0);
+  await ui.register(1).click();
+  await ui.reset(1);
+  assert.deepEqual(ui.calls.slice(1), [ui.calls[0], ui.calls[0]]);
 });

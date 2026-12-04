@@ -294,7 +294,7 @@ export function wiredStats(sales: readonly WiredSale[], saleType: WiredFilter["s
 export const PRODUCT_ORDER = WIRED_PRODUCTS;
 
 /** 같은 접속번호·접수일·상품 판매가 이미 있는지 (등록 전 중복 경고용) */
-export function findLikelyDuplicate(sales: readonly WiredSale[], line: string, receivedAt: string, products: readonly WiredProduct[]): WiredSale | undefined {
+export function findLikelyDuplicate<T extends Pick<WiredSale, "line" | "receivedAt" | "products">>(sales: readonly T[], line: string, receivedAt: string, products: readonly WiredProduct[]): T | undefined {
   const digits = line.replace(/\D/g, "");
   const key = [...products].sort().join(",");
   return sales.find((s) => s.line.replace(/\D/g, "") === digits && s.receivedAt === receivedAt && [...s.products].sort().join(",") === key);

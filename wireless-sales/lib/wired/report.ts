@@ -76,6 +76,7 @@ const LABELS: [string, Key][] = [
 ];
 
 export interface WiredReport {
+  source: string;
   /** 붙여넣은 보고 순서 (1부터) */
   index: number;
   fields: WiredSaleInput;
@@ -390,7 +391,7 @@ function parseOne(lines: string[], index: number, today: string, staff: readonly
     if (e) errors.push(e);
   }
   if (products.length > 0 && !get("plan")) warnings.push("요금제가 비어 있습니다.");
-  return { index, fields, errors, warnings, sellerUnknown: !!get("seller") && seller.unknown, saleTypeUnknown: !saleType, planError: planned.error, otherNameMissing };
+  return { source: lines.join("\n").trim(), index, fields, errors, warnings, sellerUnknown: !!get("seller") && seller.unknown, saleTypeUnknown: !saleType, planError: planned.error, otherNameMissing };
 }
 
 function trimBlankLines(lines: string[]): string {
