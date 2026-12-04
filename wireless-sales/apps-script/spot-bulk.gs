@@ -253,6 +253,16 @@ function wsHandleSpotBulk_(body) {
     return wsSpotBulkReply_({ ok: true, items: list });
   }
 
+  if (op === "change-entry") {
+    var editLock = LockService.getScriptLock();
+    if (!editLock.tryLock(20000)) return wsSpotBulkFail_("다른 작업이 진행 중입니다. 잠시 후 다시 시도해 주세요.");
+    try {
+      return wsSpotChangeEntry_(ss, tz, body);
+    } finally {
+      editLock.releaseLock();
+    }
+  }
+
   if (op !== "apply" && op !== "undo") return wsSpotBulkFail_("요청 형식이 올바르지 않습니다.");
   var requestId = String(body.requestId || "");
   if (!/^[A-Za-z0-9-]{8,64}$/.test(requestId)) return wsSpotBulkFail_("요청 ID 형식이 올바르지 않습니다.");
@@ -594,4 +604,51 @@ function wsSpotBulkUndo_(ss, tz, requestId, stamp) {
     skipped: skipped,
     message: restored + "건 되돌림" + (skipped.length ? ", " + skipped.length + "건 건너뜀" : ""),
   });
+}
+
+/** 인증된 웹앱에서 계산한 변경을 현재 O열 값·메모가 일치할 때만 적용한다. */
+function wsSpotChangeEntry_(ss, tz, edit) {
+  var row = edit.row;
+  if (!wsIsMonthSheetName_(edit.sheet) || !Number.isInteger(row) || row < WS_FIRST_ROW || row > 5000 ||
+      !Number.isSafeInteger(edit.beforeTotal) || !Number.isSafeInteger(edit.afterTotal) ||
+      typeof edit.beforeNote !== "string" || edit.beforeNote.length > 2000 ||
+      typeof edit.afterNote !== "string" || edit.afterNote.length > 2100) {
+    return wsSpotBulkFail_("충청 금액 변경 형식을 확인해 주세요.");
+  }
+  var sheet = ss.getSheetByName(edit.sheet);
+  if (!sheet || row > sheet.getLastRow() || wsLayoutProblem_(sheet)) {
+    return wsSpotBulkFail_("판매 행 또는 시트 구조를 확인해 주세요.");
+  }
+  var cur = sheet.getRange(row, 1, 1, WS_COLUMN_COUNT).getValues()[0];
+  var text = function (value) { return wsText_(value, tz); };
+  if (wsIsEmptySale_(cur) || text(cur[WS_B_INDEX]) !== text(edit.no) ||
+      text(cur[2]) !== text(edit.activatedAt) || text(cur[3]) !== text(edit.customer) ||
+      text(cur[4]).replace(/\D/g, "") !== text(edit.ctn).replace(/\D/g, "")) {
+    return wsSpotBulkFail_("판매 행이 바뀌었습니다. 새로고침 후 다시 확인해 주세요.");
+  }
+  var cell = sheet.getRange(row, WS_SPOT_BULK_O_INDEX + 1);
+  var beforeValue = cur[WS_SPOT_BULK_O_INDEX];
+  var beforeNote = String(cell.getNote() || "");
+  if (cell.getFormula() || wsSpotBulkONumber_(beforeValue) !== edit.beforeTotal ||
+      beforeNote.trim() !== edit.beforeNote.trim()) {
+    return wsSpotBulkFail_("O열이 수식이거나 금액·메모가 바뀌었습니다. 새로고침 후 다시 확인해 주세요.");
+  }
+  try {
+    cell.setValue(edit.afterTotal);
+    cell.setNote(edit.afterNote);
+    SpreadsheetApp.flush();
+    if (cell.getValue() !== edit.afterTotal || String(cell.getNote() || "") !== edit.afterNote) {
+      throw new Error("충청 금액·메모 저장 확인 실패");
+    }
+  } catch (error) {
+    try {
+      cell.setValue(beforeValue);
+      cell.setNote(beforeNote);
+      SpreadsheetApp.flush();
+    } catch (restoreError) {
+      return wsSpotBulkFail_("저장 결과를 확인하지 못했습니다. 장표의 O열 금액과 메모를 확인해 주세요.");
+    }
+    return wsSpotBulkFail_("충청 금액을 저장하지 못해 이전 금액과 메모를 복원했습니다.");
+  }
+  return wsSpotBulkReply_({ ok: true, message: "고객의 충청 예산을 변경했습니다." });
 }
