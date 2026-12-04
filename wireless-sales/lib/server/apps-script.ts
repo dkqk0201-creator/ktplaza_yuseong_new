@@ -57,7 +57,13 @@ const BATCH_TIMEOUT_MS = 60_000;
 /** Apps Script save-handler.gs 의 WS_SAVE_BATCH_MAX 와 같아야 한다 */
 export const SAVE_BATCH_MAX = 30;
 
-function readConfig(): { url: string; secret: string } {
+function readConfig(action: unknown): { url: string; secret: string } {
+  if (process.env.VERCEL_ENV === "preview" && (action === "list" || action === "spot-bulk")) {
+    const url = process.env.SPOT_FIXTURE_URL;
+    const secret = process.env.SPOT_FIXTURE_KEY;
+    if (!url || !secret) throw new AppsScriptError("not_configured", "가상 장표 연결을 확인해 주세요.");
+    return { url, secret };
+  }
   const url = process.env.APPS_SCRIPT_URL?.trim();
   const secret = process.env.APPS_SCRIPT_API_SECRET?.trim();
   if (!url || !secret) {
@@ -87,7 +93,7 @@ export async function postToAppsScript(
   rejectedMessage: string,
   timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<Record<string, unknown>> {
-  const { url, secret } = readConfig();
+  const { url, secret } = readConfig(payload.action);
 
   let response: Response;
   try {
