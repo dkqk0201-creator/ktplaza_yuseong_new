@@ -1,0 +1,171 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+
+const modules = process.env.E2E_NODE_MODULES || "/opt/npm-tools/node_modules";
+const { chromium } = createRequire(path.join(modules, "x.js"))("playwright") as typeof import("playwright");
+type Browser = import("playwright").Browser;
+type TestContext = import("node:test").TestContext;
+type Result = { requestId: string; ok: boolean; message?: string; duplicate?: boolean };
+type Item = { requestId: string; sale: { customer: string } };
+const url = "http://wired-quick.test/wired/quick";
+const dir = mkdtempSync(path.join(os.tmpdir(), "wired-quick-"));
+const script = path.join(dir, "app.js");
+let browser: Browser;
+
+before(async () => {
+  const { bundle } = await import("../e2e/build.mjs");
+  await bundle(script, "wired-quick-client.tsx");
+  browser = await chromium.launch({
+    executablePath: process.env.E2E_CHROMIUM_PATH || undefined,
+  });
+});
+after(async () => {
+  await browser?.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const report = (n: number) => [
+  "[KT플라자 유성점 유선 판매보고]",
+  "판매구분: 순신규",
+  `고객명: 가짜유선고객${n}`,
+  `접속번호: 042000000${n}`,
+  "판매자: 시험직원",
+  "상품명: 인터넷",
+  "접수일: 11.20",
+  "개통일: 11.25",
+  "요금제: 기가 500M",
+].join("\n");
+
+async function screen(
+  t: TestContext,
+  viewport = { width: 1280, height: 720 },
+  respond: (items: Item[], attempt: number) => Result[] | null = (items) =>
+    items.map(({ requestId }) => ({ requestId, ok: true })),
+) {
+  const page = await browser.newPage({ viewport });
+  t.after(() => page.close());
+  page.setDefaultTimeout(8_000);
+  page.on("pageerror", (error) => t.diagnostic(error.message));
+  const calls: Item[][] = [];
+  // Catch every outbound request. All reads and writes use fake data.
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    if (request.url() === url) {
+      return route.fulfill({ contentType: "text/html; charset=utf-8", body: '<meta name="viewport" content="width=device-width"><main id="app"></main><div style="height:100vh"></div><script src="/app.js"></script>' });
+    }
+    if (request.url() === new URL("/app.js", url).href) return route.fulfill({ path: script });
+    if (request.url() !== new URL("/api/wired/sales", url).href) return route.abort();
+    if (request.method() === "GET") return route.fulfill({ json: { ok: true, sales: [] } });
+
+    const { items } = request.postDataJSON() as { items: Item[] };
+    calls.push(items);
+    const results = respond(items, calls.length);
+    if (!results) return route.abort();
+    const ok = results.length === items.length && results.every((r) => r.ok);
+    return route.fulfill({ status: ok ? 200 : 207, json: { ok, results, message: "모의 등록 응답" } });
+  });
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.goto(url);
+  const input = page.getByRole("textbox", { name: "유선 판매보고 내용" });
+  const analyze = page.getByRole("button", { name: "판매내용 분석하기" });
+  const cards = page.getByRole("article");
+  const select = page.getByRole("checkbox");
+  const register = (n: number) => page.getByRole("button", { name: `선택한 ${n}건 등록` });
+  async function prepare(...reports: string[]) {
+    const text = reports.join("\n\n");
+    await input.fill(text);
+    await analyze.click();
+    assert.equal(await input.inputValue(), text);
+    assert.equal(await cards.count(), reports.length);
+    assert.equal(await select.filter({ visible: true }).count(), reports.length);
+    assert.ok(await select.first().isChecked(), await cards.first().innerText());
+    return text;
+  }
+  async function reset(n: number) {
+    await page.getByRole("status").filter({ hasText: `유선 판매 ${n}건을 등록했습니다.` }).waitFor();
+    assert.equal(await input.inputValue(), "");
+    assert.equal(await cards.count(), 0);
+    assert.equal(await select.count(), 0);
+    assert.equal(await page.getByRole("button", { name: /선택한 .*건 등록/ }).count(), 0);
+    assert.ok(await analyze.isDisabled());
+    await page.waitForFunction(() => {
+      const input = document.activeElement;
+      return input instanceof HTMLTextAreaElement && Math.abs(input.getBoundingClientRect().top) < 2;
+    });
+  }
+  return { page, input, analyze, cards, select, calls, prepare, register, reset };
+}
+
+test("유선 간편등록 PC: 분석은 입력을 유지하고 단건 저장 후 다음 보고를 등록할 수 있다", async (t) => {
+  const ui = await screen(t);
+  await ui.prepare(report(1));
+  assert.equal(ui.calls.length, 0);
+  await ui.register(1).click();
+  await ui.reset(1);
+
+  await ui.prepare(report(2));
+  await ui.register(1).click();
+  await ui.reset(1);
+  assert.deepEqual(ui.calls.map(([item]) => item.sale.customer), ["가짜유선고객1", "가짜유선고객2"]);
+  assert.notEqual(ui.calls[0][0].requestId, ui.calls[1][0].requestId);
+});
+
+test("유선 간편등록 모바일: 여러 선택 건이 저장되면 초기화한다", async (t) => {
+  const ui = await screen(t, { width: 390, height: 844 });
+  await ui.prepare(report(1), report(2), report(3));
+  await ui.select.nth(2).uncheck();
+  await ui.register(2).click();
+  await ui.reset(2);
+  assert.equal(ui.calls[0].length, 2);
+});
+
+test("유선 간편등록: 통신 실패는 화면을 유지하고 같은 요청 ID로 재시도한다", async (t) => {
+  const ui = await screen(t, undefined, ([item], attempt) =>
+    attempt === 1 ? null : [{ requestId: item.requestId, ok: true, duplicate: true }],
+  );
+  const text = await ui.prepare(report(1));
+  await ui.register(1).click();
+  await ui.cards.getByText(/등록 실패/).waitFor();
+  assert.equal(await ui.input.inputValue(), text);
+  assert.equal(await ui.cards.count(), 1);
+  assert.ok(await ui.select.isChecked());
+  assert.ok(await ui.analyze.isDisabled());
+
+  await ui.register(1).click();
+  await ui.reset(1);
+  assert.deepEqual(ui.calls[1], ui.calls[0]);
+});
+
+test("유선 간편등록: 일부 저장된 경우 실패한 판매만 전송한다", async (t) => {
+  const ui = await screen(t, undefined, (items, attempt) =>
+    items.map(({ requestId }, index) => ({ requestId, ok: attempt > 1 || index === 0, message: "모의 실패" })),
+  );
+  const text = await ui.prepare(report(1), report(2));
+  await ui.register(2).click();
+  await ui.cards.getByText("등록 실패: 모의 실패").waitFor();
+  assert.equal(await ui.input.inputValue(), text);
+  assert.equal(await ui.cards.count(), 2);
+  assert.ok(await ui.select.nth(0).isDisabled());
+  assert.ok(await ui.select.nth(1).isChecked());
+
+  await ui.register(1).click();
+  await ui.reset(2);
+  assert.deepEqual(ui.calls[1], [ui.calls[0][1]]);
+});
+
+test("유선 간편등록: 응답이 누락된 요청은 성공으로 간주하지 않는다", async (t) => {
+  const ui = await screen(t, undefined, (items, attempt) =>
+    (attempt === 1 ? items.slice(0, 1) : items).map(({ requestId }) => ({ requestId, ok: true })),
+  );
+  const text = await ui.prepare(report(1), report(2));
+  await ui.register(2).click();
+  await ui.cards.getByText(/등록 응답을 확인하지 못했습니다/).waitFor();
+  assert.equal(await ui.input.inputValue(), text);
+  await ui.register(1).click();
+  await ui.reset(2);
+  assert.deepEqual(ui.calls[1], [ui.calls[0][1]]);
+});

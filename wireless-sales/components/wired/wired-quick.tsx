@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { copyText } from "@/components/copy-text";
 import { newRequestId, registerWiredSales } from "@/lib/wired/api";
 import { monthLabel, findLikelyDuplicate } from "@/lib/wired/calc";
@@ -34,8 +34,18 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
   const [cards, setCards] = useState<Card[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [successCount, setSuccessCount] = useState(0);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [doneMonths, setDoneMonths] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
+
+  const hasResults = cards?.some((c) => c.result) ?? false;
+
+  useEffect(() => {
+    if (!successCount) return;
+    inputRef.current?.focus({ preventScroll: true });
+    inputRef.current?.scrollIntoView({ block: "start" });
+  }, [successCount]);
 
   function analyze() {
     const reports = parseWiredReports(text, today, staffNames);
@@ -50,6 +60,7 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
       })),
     );
     setNotice(null);
+    setSuccessCount(0);
   }
 
   /** 판매자 선택을 반영한 최종 값과 오류 */
@@ -71,20 +82,35 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
     if (!cards || ready.length === 0 || busy) return;
     if (!window.confirm(`유선 판매 ${ready.length}건을 유선 장표에 등록할까요?\n(무선장표·무선예산에는 저장하지 않습니다)`)) return;
     setBusy(true);
-    const r = await registerWiredSales(ready.map((c) => ({ requestId: c.requestId, sale: finalOf(c).fields })));
-    setBusy(false);
+    const missing = "등록 응답을 확인하지 못했습니다. 같은 요청으로 다시 시도해 주세요.";
+    const r = await registerWiredSales(ready.map((c) => ({ requestId: c.requestId, sale: finalOf(c).fields })))
+      .catch(() => ({ ok: false, message: missing, results: [] }));
     const byId = new Map(r.results.map((x) => [x.requestId, x]));
-    setCards(cards.map((c) => {
-      const x = byId.get(c.requestId);
-      if (!x) return ready.includes(c) && !r.ok && r.results.length === 0 ? { ...c, result: { ok: false, message: r.message } } : c;
-      if (x.sale) putWiredSale(x.sale);
-      return { ...c, result: { ok: x.ok, message: x.message, duplicate: x.duplicate, sale: x.sale } };
-    }));
-    const ok = r.results.filter((x) => x.ok).length;
-    const months = [...new Set(r.results.filter((x) => x.ok && x.sale).map((x) => x.sale!.receivedAt.slice(0, 7)))].sort();
-    setNotice(r.results.length ? `${ok}/${r.results.length}건 처리했습니다.${months.length ? ` 접수월: ${months.map(monthLabel).join(", ")} — 판매내역·예산관리는 접수월 기준으로 조회됩니다.` : ""}` : r.message);
-    setDoneMonths(months);
+    const attempted = new Set(ready.map((c) => c.requestId));
+    const nextCards = cards.map((c) => {
+      if (!attempted.has(c.requestId)) return c;
+      const result = byId.get(c.requestId) ?? { ok: false, message: r.results.length ? missing : r.message || missing };
+      if (result.ok && result.sale) putWiredSale(result.sale);
+      return { ...c, result };
+    });
+    setBusy(false);
     void loadWiredSales(true);
+
+    if (ready.every((c) => byId.get(c.requestId)?.ok) && !nextCards.some((c) => c.result && !c.result.ok)) {
+      setText("");
+      setCards(null);
+      setNotice(null);
+      setDoneMonths([]);
+      setCopied(false);
+      setSuccessCount(nextCards.filter((c) => c.result?.ok).length);
+      return;
+    }
+
+    setCards(nextCards);
+    const confirmed = ready.map((c) => byId.get(c.requestId)).filter((x) => x?.ok);
+    const months = [...new Set(confirmed.flatMap((x) => x?.sale ? [x.sale.receivedAt.slice(0, 7)] : []))].sort();
+    setNotice(r.results.length ? `${confirmed.length}/${ready.length}건 등록 확인. 미확인 또는 실패 건은 카드에서 확인해 주세요.` : r.message || missing);
+    setDoneMonths(months);
   }
 
   return (
@@ -94,6 +120,7 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
           <p className="text-sm font-bold text-ink">카톡 유선 판매보고 붙여넣기</p>
           <button
             type="button"
+            disabled={busy}
             onClick={async () => setCopied(await copyText(WIRED_REPORT_TEMPLATE))}
             className="ml-auto rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-ink-sub hover:border-brand/50"
           >
@@ -101,24 +128,34 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
           </button>
         </div>
         <textarea
+          ref={inputRef}
           aria-label="유선 판매보고 내용"
+          readOnly={busy || hasResults}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => { setText(e.target.value); setSuccessCount(0); }}
           rows={12}
           placeholder={WIRED_REPORT_TEMPLATE}
           className="mt-2 w-full rounded-lg border border-line p-3 text-sm leading-relaxed"
         />
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button type="button" onClick={analyze} disabled={!text.trim()} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+          <button type="button" onClick={analyze} disabled={busy || hasResults || !text.trim()} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
             판매내용 분석하기
           </button>
-          <span className="text-xs text-ink-muted">분석만으로는 저장되지 않습니다. 여러 보고를 한 번에 붙여넣어도 됩니다. 충청정책은 보고에 적지 않아도 됩니다 (유선 예산관리 &gt; 충청정책 관리).</span>
+          <span className="text-xs text-ink-muted">
+            {hasResults ? "같은 요청으로 재시도할 수 있도록 분석 결과를 유지합니다. 실패한 카드를 선택해 다시 등록해 주세요." : "분석만으로는 저장되지 않습니다. 여러 보고를 한 번에 붙여넣어도 됩니다. 충청정책은 보고에 적지 않아도 됩니다 (유선 예산관리 > 충청정책 관리)."}
+          </span>
         </div>
       </section>
 
-      {notice && (
+      {successCount > 0 && (
         <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-800">
-          ✓ {notice}
+          유선 판매 {successCount}건을 등록했습니다.
+        </div>
+      )}
+
+      {notice && (
+        <div role="status" className="rounded-lg border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink">
+          {notice}
           {doneMonths.length > 0 && (
             <span className="mt-1.5 flex flex-wrap gap-2">
               {doneMonths.map((m) => (
@@ -139,7 +176,7 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
       {cards && cards.length === 0 && <p className="text-sm text-ink-sub">분석할 보고를 찾지 못했습니다. 양식의 &lsquo;고객명:&rsquo; 줄이 있는지 확인해 주세요.</p>}
 
       {cards && cards.length > 0 && (
-        <>
+        <fieldset disabled={busy} className="min-w-0 space-y-4">
           {cards.map((c, i) => (
             <PreviewCard
               key={c.requestId}
@@ -156,7 +193,7 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
             </button>
             <span className="text-xs text-ink-muted">오류가 있는 보고는 등록되지 않습니다. 등록한 카드는 다시 등록되지 않습니다.</span>
           </div>
-        </>
+        </fieldset>
       )}
     </div>
   );
