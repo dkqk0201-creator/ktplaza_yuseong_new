@@ -24,6 +24,33 @@ function wsHandleIncentive_(body) {
     budgets: wsIncentiveValues_(body.settings.budgets, ["wireless", "cash", "wired"], 1000000000),
   };
   if (!settings.points || !settings.budgets) return wsJson_({ ok: false, message: "포인트와 예산 입력값을 확인해 주세요." });
+  var excluded = body.settings.wirelessExcluded === undefined ? 0 : body.settings.wirelessExcluded;
+  var additions = body.settings.additions === undefined ? {} : body.settings.additions;
+  if (!Number.isInteger(excluded) || excluded < 0 || excluded > 1000000000 ||
+      !additions || typeof additions !== "object" || Array.isArray(additions)) {
+    return wsJson_({ ok: false, message: "무선 제외금액과 직원 추가금액을 확인해 주세요." });
+  }
+  var totalBudget = (settings.budgets.wireless || 0) + (settings.budgets.cash || 0) + (settings.budgets.wired || 0);
+  var rate = totalBudget >= 10000000 ? 30 : totalBudget >= 5000000 ? 25 : 20;
+  var wireless = settings.budgets.wireless || 0;
+  var extraTotal = 0;
+  var extraEntries = {};
+  var ids = Object.keys(additions);
+  for (var i = 0; i < ids.length; i++) {
+    var id = ids[i];
+    var entry = additions[id];
+    if (!/^st-\d+$/.test(id) || !entry || !Number.isInteger(entry.amount) || entry.amount < 0 || entry.amount > 1000000000 ||
+        typeof entry.policy !== "string" || entry.policy.length > 100) {
+      return wsJson_({ ok: false, message: "추가금액과 정책명을 확인해 주세요." });
+    }
+    extraTotal += entry.amount;
+    extraEntries[id] = { amount: entry.amount, policy: entry.policy.trim() };
+  }
+  if (excluded > wireless - Math.floor(wireless * rate / 100) || extraTotal > excluded) {
+    return wsJson_({ ok: false, message: "무선 제외금액 또는 직원 추가금액이 배분 가능액을 초과합니다." });
+  }
+  settings.wirelessExcluded = excluded;
+  settings.additions = extraEntries;
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return wsJson_({ ok: false, message: "잠시 후 다시 시도해 주세요." });
   try {

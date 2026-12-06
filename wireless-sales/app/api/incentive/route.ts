@@ -18,6 +18,8 @@ async function stored(payload: Record<string, unknown>) {
       ? parseIncentiveSettings({ points: data.previousPoints, budgets: EMPTY_BUDGETS })?.points ?? DEFAULT_POINTS
       : DEFAULT_POINTS,
     budgets: EMPTY_BUDGETS,
+    wirelessExcluded: 0,
+    additions: {},
   } };
   const current = data.current as { settings?: unknown; revision?: unknown } | undefined;
   const settings = parseIncentiveSettings(current?.settings);
@@ -39,7 +41,7 @@ export async function GET(request: Request) {
     ]);
     if (wireless.sheet !== sheet) throw new Error("선택한 무선 장표를 불러오지 못했습니다.");
     const sales = wireless.rows.map((row) => parseSheetRow(row.row, row.no, row.values));
-    return reply({ ok: true, ...config, ...incentiveCounts(month, sales, wired.sales), invalidWired: wired.invalidRows });
+    return reply({ ok: true, ...config, ...incentiveCounts(month, sales, wired.sales, Object.keys(config.settings.additions)), invalidWired: wired.invalidRows });
   } catch (error) {
     return reply({ ok: false, message: error instanceof Error ? error.message : "인센 실적을 불러오지 못했습니다." }, 502);
   }
