@@ -23,7 +23,7 @@ test("후불·번이 가산·UMNP·더블스초·신동 및 개통된 유선 순
     staff, category, plan, dongpan, secondPerformance, jeca: "", activatedAt: "2026-10-13",
   }) as SheetSale;
   const wired = {
-    seller: second.name, scheduledAt: "2026-10-15",
+    seller: second.name, receivedAt: "2026-10-14", dongpan: "신동", scheduledAt: "2026-10-15",
     lines: [
       { id: "a", product: "인터넷", saleType: "순신규", opened: true, openedAt: "2026-11-01 12:00:00" },
       { id: "b", product: "TV", saleType: "순신규", opened: false, openedAt: "" },
@@ -37,16 +37,18 @@ test("후불·번이 가산·UMNP·더블스초·신동 및 개통된 유선 순
     sale(first.name, "UMNP", "더블스초"),
     sale(second.name, "기기변경", "유튜브스초"),
     sale(manager.name, "기기변경"),
-  ], [wired]);
+  ], [wired, { ...wired, receivedAt: "2026-09-30", dongpan: "약동", lines: [], products: [] }]);
   const i = rows.findIndex((row) => row.id === first.id);
   const j = rows.findIndex((row) => row.id === second.id);
   assert.equal(unmatched, 0);
-  assert.deepEqual(rows[i].counts, { postpaid: 1, portIn: 2, doubleScho: 1, second: 1, newWired: 0, dongpan: 1, shindong: 1, card: 0 });
+  assert.deepEqual(rows[i].counts, { postpaid: 1, portIn: 2, doubleScho: 1, second: 1, newWired: 0, dongpan: 0, shindong: 0, card: 0 });
   assert.equal(rows[j].counts.newWired, 2);
+  assert.equal(rows[j].counts.dongpan, 1);
+  assert.equal(rows[j].counts.shindong, 1);
   const result = incentivePayouts(rows, settings);
-  assert.equal(result.scores[i], 500);
+  assert.equal(result.scores[i], 300);
   assert.equal(rows[j].counts.doubleScho, 0);
-  assert.equal(result.scores[j], 300);
+  assert.equal(result.scores[j], 500);
   assert.deepEqual(result.payouts.map((p) => p!.amounts[0]), [200, 21, 20]);
   assert.deepEqual(result.payouts.map((p) => p!.amounts.reduce((a, b) => a + b, 0)), [1001, 105, 100]);
 });
