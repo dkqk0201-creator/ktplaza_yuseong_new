@@ -148,7 +148,7 @@ function IncentiveMonth({ month }: { month: string }) {
         </fieldset>
         {settings.wirelessExcluded > 0 && !exclusionError && (
           <p className="text-xs text-ink-sub">
-            무선 제외금액 {formatNumber(settings.wirelessExcluded)}원 · 직원 추가금액 {formatNumber(additionTotal)}원 · 미지정 {formatNumber(settings.wirelessExcluded - additionTotal)}원
+            무선 제외금액 {formatNumber(settings.wirelessExcluded)}원 · 추가금액 {formatNumber(additionTotal)}원 · 미지정 {formatNumber(settings.wirelessExcluded - additionTotal)}원
           </p>
         )}
         {exclusionError && <p role="alert" className="text-sm font-medium text-rose-700">{exclusionError}</p>}
@@ -203,7 +203,7 @@ function IncentiveMonth({ month }: { month: string }) {
           <caption className="p-4 text-left font-bold">
             직원별 실적 및 지급 예상액
             {!incomplete && budgetTotals.some((amount) => amount !== null) && INCENTIVE_BUDGETS.some(([key]) => settings.budgets[key] === null) && (
-              <span className="mt-1 block text-xs font-normal text-ink-sub">지급 합계에는 입력한 예산에서 배분한 금액과 직원 추가금액이 포함됩니다.</span>
+              <span className="mt-1 block text-xs font-normal text-ink-sub">지급 합계에는 입력한 예산에서 배분한 금액과 추가금액이 포함됩니다.</span>
             )}
           </caption>
           <thead className="bg-zinc-50">
@@ -244,20 +244,18 @@ function IncentiveMonth({ month }: { month: string }) {
                         <td className="p-3">{payoutText(amount)}</td>
                         {key === "wireless" && (
                           <td className="p-3">
-                            {row.manager ? "—" : (
-                              <div className="ml-auto w-28">
-                                <input form="incentive-settings" type="number" min="0" max={settings.wirelessExcluded} step="1"
-                                  aria-label={`${row.name} 추가금액`} readOnly={!canEdit || saving}
-                                  className="w-full rounded border border-line px-2 py-1 text-right"
-                                  value={addition.amount || ""} placeholder="0"
-                                  onChange={(e) => setAddition({ ...addition, amount: e.target.value === "" ? 0 : e.target.valueAsNumber })} />
-                                <input form="incentive-settings" aria-label={`${row.name} 정책명`} maxLength={100}
-                                  readOnly={!canEdit || saving} placeholder="정책명"
-                                  className="mt-1 w-full rounded border border-line px-2 py-1 text-xs"
-                                  value={addition.policy}
-                                  onChange={(e) => setAddition({ ...addition, policy: e.target.value })} />
-                              </div>
-                            )}
+                            <div className="ml-auto w-28">
+                              <input form="incentive-settings" type="number" min="0" max={settings.wirelessExcluded} step="1"
+                                aria-label={`${row.name} 추가금액`} readOnly={!canEdit || saving}
+                                className="w-full rounded border border-line px-2 py-1 text-right"
+                                value={addition.amount || ""} placeholder="0"
+                                onChange={(e) => setAddition({ ...addition, amount: e.target.value === "" ? 0 : e.target.valueAsNumber })} />
+                              <input form="incentive-settings" aria-label={`${row.name} 정책명`} maxLength={100}
+                                readOnly={!canEdit || saving} placeholder="정책명"
+                                className="mt-1 w-full rounded border border-line px-2 py-1 text-xs"
+                                value={addition.policy}
+                                onChange={(e) => setAddition({ ...addition, policy: e.target.value })} />
+                            </div>
                           </td>
                         )}
                       </Fragment>

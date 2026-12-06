@@ -46,7 +46,7 @@ export function incentiveExclusionError(settings: IncentiveSettings): string | n
     return "무선 제외금액은 점장 몫을 뺀 무선예산 이하여야 합니다.";
   }
   const total = Object.values(settings.additions).reduce((sum, entry) => sum + entry.amount, 0);
-  return total > settings.wirelessExcluded ? "직원 추가금액 합계는 무선 제외금액 이하여야 합니다." : null;
+  return total > settings.wirelessExcluded ? "추가금액 합계는 무선 제외금액 이하여야 합니다." : null;
 }
 
 export function parseIncentiveSettings(value: unknown): IncentiveSettings | null {
@@ -58,7 +58,7 @@ export function parseIncentiveSettings(value: unknown): IncentiveSettings | null
   if (wirelessExcluded === null || !validAmount(wirelessExcluded, 1000000000) ||
       !additions || typeof additions !== "object" || Array.isArray(additions)) return null;
   const entries = Object.entries(additions);
-  if (entries.some(([id, entry]) => !STAFF.some((staff) => staff.id === id && !staff.manager) ||
+  if (entries.some(([id, entry]) => !STAFF.some((staff) => staff.id === id) ||
       !entry || typeof entry.amount !== "number" || !validAmount(entry.amount, 1000000000) ||
       typeof entry.policy !== "string" || entry.policy.length > 100)) return null;
   const settings = {
