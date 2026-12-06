@@ -847,13 +847,18 @@ export async function createGobulbiInAppsScript(
   month: string,
   id: string,
   input: GobulbiInput,
+  payDate?: string,
 ): Promise<{ item: GobulbiItem; duplicate: boolean; message: string }> {
   const data = await postGobulbi(
-    { op: "create", month, id, ...input },
+    { op: "create", month, id, payDate, ...input },
     "Apps Script가 고불비사용 등록을 거부했습니다.",
   );
   const item = savedItem(data);
-  if (item.id !== id || item.amount !== input.amount || item.content !== input.content || item.seller !== input.seller) {
+  if (
+    item.id !== id || item.amount !== input.amount || item.content !== input.content ||
+    item.seller !== input.seller || item.payDate.slice(0, 7) !== month ||
+    (payDate !== undefined && item.payDate !== payDate)
+  ) {
     throw new AppsScriptError("bad_response", "저장된 고불비사용 내용이 요청과 다릅니다. 새로고침해 확인해 주세요.");
   }
   return { item, duplicate: data.duplicate === true, message: shortText(data.message) };
