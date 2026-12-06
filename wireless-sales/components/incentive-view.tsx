@@ -85,7 +85,7 @@ function IncentiveMonth({ month }: { month: string }) {
       : <p role="status">월별 실적과 설정을 불러오는 중입니다.</p>;
   }
 
-  const { scores, payouts } = incentivePayouts(data.rows, settings);
+  const { scores, staffScore, payouts } = incentivePayouts(data.rows, settings);
   const incomplete = data.unmatched > 0 || data.invalidWired > 0;
   const canEdit = data.revision === null || editing;
   const budgetTotals = payouts.map((payout) =>
@@ -210,7 +210,7 @@ function IncentiveMonth({ month }: { month: string }) {
             <tr>
               <th scope="col" className="p-3 text-left">직원</th>
               {INCENTIVE_METRICS.map(([key, label]) => <th scope="col" key={key} className="p-3">{label}</th>)}
-              <th scope="col" className="p-3">포인트</th>
+              <th scope="col" className="p-3">배분 포인트</th>
               {INCENTIVE_BUDGETS.map(([key, label]) => (
                 <Fragment key={key}>
                   <th scope="col" className="p-3">{label}</th>
@@ -236,7 +236,7 @@ function IncentiveMonth({ month }: { month: string }) {
                 <tr key={row.id} className="border-t border-line">
                   <th scope="row" className="p-3 text-left">{row.name}{row.manager ? ` (점장 ${rate}%)` : ""}</th>
                   {INCENTIVE_METRICS.map(([key]) => <td key={key} className="p-3">{formatNumber(row.counts[key])}</td>)}
-                  <td className="p-3">{scores[index] / 100}</td>
+                  <td className="p-3">{row.manager ? "—" : formatNumber(scores[index] / 100)}</td>
                   {amounts.map((amount, i) => {
                     const key = INCENTIVE_BUDGETS[i][0];
                     return (
@@ -284,7 +284,7 @@ function IncentiveMonth({ month }: { month: string }) {
               {INCENTIVE_METRICS.map(([key]) => (
                 <td key={key} className="p-3">{formatNumber(data.rows.reduce((sum, row) => sum + row.counts[key], 0))}</td>
               ))}
-              <td className="p-3">{formatNumber(scores.reduce((sum, score) => sum + score, 0) / 100)}</td>
+              <td className="p-3">{formatNumber(staffScore / 100)}</td>
               {budgetTotals.map((amount, i) => (
                 <Fragment key={INCENTIVE_BUDGETS[i][0]}>
                   <td className="p-3">{payoutText(amount)}</td>
