@@ -64,7 +64,7 @@ test("월 설정 저장·이월과 동시 수정 보호, 무선장표 변경 없
   assert.equal((await post(null)).ok, false);
   const revised = {
     ...settings, budgets: { ...settings.budgets, wired: 500 }, wirelessExcluded: 300,
-    additions: { [first.id]: { amount: 200, policy: "추가 정책" } },
+    additions: { [first.id]: { amount: 200, policy: "추가 정책" }, [manager.id]: { amount: 100, policy: "점장 정책" } },
   };
   const updated = await post(saved.revision, revised);
   assert.equal(updated.ok, true, updated.message);
