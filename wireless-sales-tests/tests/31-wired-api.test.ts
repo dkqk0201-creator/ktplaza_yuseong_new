@@ -281,3 +281,30 @@ test("10) 로그인 없이는 유선 조회·등록·변경·이력 모두 거�
   assert.equal((await spotPOST(anon("/api/wired/spot", { method: "POST", body: "{}" }))).status, 401);
   assert.equal(e.wired.calls.length, before);
 });
+
+test("같은 접수의 인터넷·TV·추가TV는 한 번에 예정일로 완료하고 GTT는 별도 처리", async () => {
+  const e = await env();
+  const s = await oneSale(e, { 상품명: "인터넷+TV+추가TV+GTT", 요금제: "" });
+  assert.equal(s.lines.length, 4);
+  const group = (sale: WiredSale, kind: "standard" | "gtt", done: boolean) => ({
+    op: "groupOpen", id: sale.id, version: sale.version, requestId: rid(), group: kind, done,
+    lines: sale.lines.filter((line) => (line.product === "GTT") === (kind === "gtt")).map(({ id, version }) => ({ id, version })),
+  });
+  const standard = group(s, "standard", true);
+  assert.equal((await change({ ...standard, lines: standard.lines.slice(0, 2) })).status, 409);
+  const completed = await change(standard);
+  assert.equal(completed.status, 200, JSON.stringify(completed));
+  const s2 = completed.sale as WiredSale;
+  assert.deepEqual(s2.lines.map((line) => line.openedAt), ["2026-10-15", "2026-10-15", "2026-10-15", ""]);
+  assert.equal(s2.opened, false);
+  assert.equal((await change(standard)).status, 200, "재전송 시 같은 요청 처리");
+  const gtt = await change(group(s2, "gtt", true));
+  assert.equal(gtt.status, 200, JSON.stringify(gtt));
+  const s3 = gtt.sale as WiredSale;
+  assert.equal(s3.opened, true);
+  assert.equal(s3.openedAt, "2026-10-15");
+  const undo = await change(group(s3, "standard", false));
+  assert.equal(undo.status, 200, JSON.stringify(undo));
+  assert.deepEqual((undo.sale as WiredSale).lines.map((line) => line.opened), [false, false, false, true]);
+  assert.equal((undo.sale as WiredSale).opened, false);
+});

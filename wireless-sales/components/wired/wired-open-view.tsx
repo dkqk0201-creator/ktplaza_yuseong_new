@@ -1,46 +1,45 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { changeWired } from "@/lib/wired/api";
-import { OPEN_STATE_LABEL, applyFilter, lineLabel, unitOpenState, unitsIn, unitsOf, type OpenState, type WiredFilter, type WiredUnit } from "@/lib/wired/calc";
+import { changeWired, newRequestId } from "@/lib/wired/api";
+import { OPEN_STATE_LABEL, applyFilter, lineLabel, unitActivationDate, unitsIn, unitsOf, type OpenState, type WiredFilter, type WiredUnit } from "@/lib/wired/calc";
 import type { WiredSale } from "@/lib/wired/types";
 import { EmptyBox } from "@/components/work-ui";
 import { putWiredSale } from "@/components/wired/use-wired-sales";
 import { OpenBadge, PeriodFilter, SaleDetailDialog, SaleTypeBadge, SumTile, WiredGate, daysLate, lineText, md, usePeriod } from "@/components/wired/wired-common";
 
-/*
- * 유선 개통관리 (2차: 상품별). 고객 1명이 인터넷·TV·GTT 를 함께 접수해도 상품마다 개통 날짜가 다를 수 있어
- * 상품별 판매(판매번호)마다 개통 완료를 따로 체크한다.
- *   개통 예정 / 개통 확인 필요(접수의 개통 예정일이 오늘이거나 지났는데 미완료) / 개통 완료
- *   예산: 접수의 모든 상품이 완료되면 확정예산, 하나라도 남으면 예정예산 (상품별 금액 배분 정보가 없어 나누지 않음)
- * 날짜가 지나도 자동으로 완료 처리하지 않는다 — 점장이 확인 후 체크. 해제도 가능, 완료·해제·예정일 변경은 이력에 남는다.
- * 1차에 등록된 접수(상품 행 없음)는 접수 단위로 한 줄 (번호 없음).
- * 3차: 개통관리 대상 = 순신규 모든 상품 + 약정갱신 GTT. 약정갱신 인터넷·TV(·추가TV)는 재약정이라 목록에서 뺀다
- *      (판매번호·상품별 실적·예산·이력은 그대로 — 화면에서만 제외). GTT 없는 약정갱신은 이 목록에 나오지 않는다.
- */
 export function WiredOpenView({ today }: { today: string }) {
   return <WiredGate>{(sales) => <Body sales={sales} today={today} />}</WiredGate>;
 }
 
 type View = "all" | OpenState;
 
-/** 화면 줄: 상품 행 1개 또는 1차 접수 1건 */
+/** 같은 접수 안에서 개통 체크를 공유하는 상품 묶음. */
 interface Row {
   key: string;
   sale: WiredSale;
   units: WiredUnit[];
   state: OpenState;
+  group: "standard" | "gtt" | "legacy";
 }
 
 function rowsOf(sales: readonly WiredSale[], today: string, f: Pick<WiredFilter, "saleType">): Row[] {
   const out: Row[] = [];
   for (const s of sales) {
-    // 판매구분 필터는 상품별 기준 (약정갱신 보고의 GTT 는 순신규 상품)
-    const units = unitsIn(s, f);
-    if (units.length > 0 && units[0].line) {
-      for (const u of units) if (u.target) out.push({ key: u.key, sale: s, units: [u], state: unitOpenState(u, today) });
+    const visible = unitsIn(s, f);
+    const targets = unitsOf(s).filter((unit) => unit.target);
+    if (s.lines.length === 0) {
+      if (f.saleType && visible.length === 0) continue;
+      out.push({ key: s.id, sale: s, units: visible, group: "legacy",
+        state: s.opened ? "done" : s.scheduledAt <= today ? "check" : "scheduled" });
+      continue;
     }
-    else out.push({ key: s.id, sale: s, units, state: units[0] ? unitOpenState(units[0], today) : s.opened ? "done" : s.scheduledAt <= today ? "check" : "scheduled" });
+    for (const group of ["standard", "gtt"] as const) {
+      const units = targets.filter((unit) => (unit.product === "GTT") === (group === "gtt"));
+      if (!units.some((unit) => visible.some((shown) => shown.key === unit.key))) continue;
+      const state = units.every((unit) => unit.opened) ? "done" : s.scheduledAt <= today ? "check" : "scheduled";
+      out.push({ key: s.id + ":" + group, sale: s, units, state, group });
+    }
   }
   return out;
 }
@@ -78,25 +77,21 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
 
   async function toggle(r: Row) {
     const s = r.sale;
-    const u = r.units[0];
-    const line = u?.line ?? null;
-    const done = !(line ? line.opened : s.opened);
-    const what = line ? `${s.customer} · ${lineLabel(line)} ${line.product}` : `${s.customer} (${s.products.join("+")})`;
-    const others = line ? unitsOf(s).filter((x) => x.target && x.line && x.line.id !== line.id).map((x) => x.line!) : [];
-    const allAfter = line ? done && others.every((l) => l.opened) : done;
-    const budgetNote = line
-      ? allAfter
-        ? "이 고객의 개통 대상 상품이 모두 개통 완료되어 예산이 확정예산으로 바뀝니다."
-        : done
-          ? `이 고객의 다른 상품 ${others.filter((l) => !l.opened).length}개가 아직 미완료라 예산은 예정예산으로 남습니다.`
-          : "이 고객의 예산은 예정예산으로 돌아갑니다."
-      : done
-        ? "이 판매 예산은 확정예산으로 바뀝니다."
-        : "이 판매 예산은 예정예산으로 돌아갑니다.";
-    const q = done ? `${what}\n개통 완료로 체크할까요? (개통 예정일 ${s.scheduledAt})\n${budgetNote}` : `${what}\n개통 완료 체크를 해제할까요?\n${budgetNote}`;
+    const done = r.state !== "done";
+    const products = (r.group === "legacy" ? s.products : r.units.map((unit) => unit.product)).join(" · ");
+    const what = `${s.customer} · ${products}`;
+    const selected = new Set(r.units.map((unit) => unit.key));
+    const allAfter = done && unitsOf(s).every((unit) => !unit.target || selected.has(unit.key) || unit.opened);
+    const budgetNote = allAfter ? "개통 대상 상품이 모두 완료되어 예산이 확정됩니다." : "예산은 예정예산 상태입니다.";
+    const q = done ? `${what}\n개통예정일 ${s.scheduledAt}에 개통 완료로 체크할까요?\n${budgetNote}`
+      : `${what}\n개통 완료 체크를 해제할까요?\n${budgetNote}`;
     if (!window.confirm(q)) return;
     setBusyKey(r.key);
-    const res = line ? await changeWired({ op: "lineOpen", id: s.id, lineId: line.id, version: line.version, done }) : await changeWired({ op: "open", id: s.id, version: s.version, done });
+    const res = r.group === "legacy"
+      ? await changeWired({ op: "open", id: s.id, version: s.version, done })
+      : await changeWired({ op: "groupOpen", id: s.id, version: s.version, requestId: newRequestId(), group: r.group, done,
+          lines: r.units.flatMap(({ line }) => line ? [{ id: line.id, version: line.version }] : []),
+        });
     setBusyKey(null);
     if (res.ok) {
       putWiredSale(res.sale);
@@ -127,7 +122,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
     <>
       <PeriodFilter p={p} sales={sales} />
       <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <SumTile label="전체 (상품별)" value={`${counts.all}건`} active={view === "all"} onClick={() => setView("all")} />
+        <SumTile label="전체 (개통 체크 단위)" value={`${counts.all}건`} active={view === "all"} onClick={() => setView("all")} />
         <SumTile label={OPEN_STATE_LABEL.scheduled} value={`${counts.scheduled}건`} active={view === "scheduled"} onClick={() => setView("scheduled")} />
         <SumTile label={OPEN_STATE_LABEL.check} value={`${counts.check}건`} tone={counts.check ? "warn" : "default"} active={view === "check"} onClick={() => setView("check")} note="예정일이 오늘이거나 지났는데 미완료" />
         <SumTile label={OPEN_STATE_LABEL.done} value={`${counts.done}건`} tone="plus" active={view === "done"} onClick={() => setView("done")} />
@@ -141,7 +136,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
             전체 보기
           </button>
         )}
-        <span className="text-xs text-ink-muted">상품마다 따로 체크합니다 (약정갱신은 GTT 만 — 인터넷·TV 재약정은 개통관리 대상 아님). 날짜가 지나도 자동 완료되지 않습니다. 고객의 개통 대상 상품이 모두 완료되면 예산이 확정됩니다.</span>
+        <span className="text-xs text-ink-muted">같은 접수의 인터넷·TV·추가TV는 함께 체크하고 GTT는 따로 체크합니다. 완료를 확인하면 개통예정일을 개통일로 기록합니다. 개통 대상 상품이 모두 완료되면 예산이 확정됩니다.</span>
       </div>
       {msg && <p role={msg.ok ? "status" : "alert"} className={`mb-3 rounded-lg px-4 py-2 text-sm font-semibold ${msg.ok ? "border border-emerald-200 bg-emerald-50 text-emerald-800" : "border border-rose-200 bg-rose-50 text-rose-700"}`}>{msg.ok ? "✓ " : ""}{msg.text}</p>}
       {rows.length === 0 ? (
@@ -159,24 +154,28 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
             <tbody className="divide-y divide-line tabular-nums">
               {rows.map((r) => {
                 const s = r.sale;
-                const u = r.units[0];
-                const line = u?.line ?? null;
-                const opened = line ? line.opened : s.opened;
+                const lines = r.units.flatMap(({ line }) => line ? [line] : []);
+                const products = r.group === "legacy" ? s.products : r.units.map((unit) => unit.product);
+                const plans = lines.length ? lines.map((line) => line.plan).filter(Boolean).join(" · ") : s.plan;
+                const opened = r.state === "done";
+                const openedDates = [...new Set(r.units.map(unitActivationDate))].join(" · ") || s.scheduledAt;
+                const partial = !opened && r.units.some((unit) => unit.opened);
                 const late = !opened ? daysLate(s.scheduledAt, today) : 0;
                 return (
                   <tr key={r.key} className={late > 0 ? "bg-rose-50" : r.state === "check" ? "bg-amber-50/60" : undefined}>
                     <td className="px-3 py-2.5">
                       <label className="flex items-center gap-1.5 text-xs font-semibold">
-                        <input type="checkbox" aria-label={`${s.customer} ${line ? `${lineLabel(line)} ${line.product}` : ""} 개통 완료`} checked={opened} disabled={busyKey === r.key} onChange={() => void toggle(r)} className="h-4 w-4" />
-                        {opened ? "완료" : "미완료"}
+                        <input type="checkbox" aria-label={`${s.customer} ${products.join(" · ")} 개통 완료`} checked={opened} disabled={busyKey !== null} onChange={() => void toggle(r)} className="h-4 w-4" />
+                        {opened ? "완료" : partial ? "일부 완료" : "미완료"}
                       </label>
-                      {opened && <span className="block text-[10px] text-ink-muted">{(line ? line.openedAt : s.openedAt).slice(5, 16)}</span>}
+                      {opened && <span className="block text-[10px] text-ink-muted">{openedDates}</span>}
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
-                      <SaleTypeBadge type={line ? line.saleType : s.saleType} /> <span className="font-semibold">{line ? `No.${line.no}` : <span className="text-xs text-ink-muted">번호 없음</span>}</span>
+                      {lines.length ? lines.map((line) => <span key={line.id} className="block">{lineLabel(line)}</span>)
+                        : <><SaleTypeBadge type={s.saleType} /> <span className="text-xs text-ink-muted">번호 없음</span></>}
                     </td>
-                    <td className="px-3 py-2.5 whitespace-nowrap font-semibold">{line ? line.product : s.products.join(", ")}</td>
-                    <td className="max-w-[12rem] truncate px-3 py-2.5" title={line ? line.plan : s.plan}>{(line ? line.plan : s.plan) || <span className="text-ink-muted">미입력</span>}</td>
+                    <td className="px-3 py-2.5 whitespace-nowrap font-semibold">{products.join(" · ")}</td>
+                    <td className="max-w-[12rem] truncate px-3 py-2.5" title={plans}>{plans || <span className="text-ink-muted">미입력</span>}</td>
                     <td className="px-3 py-2.5 whitespace-nowrap font-semibold">{s.customer}</td>
                     <td className="px-3 py-2.5 whitespace-nowrap">{lineText(s.line)}</td>
                     <td className="px-3 py-2.5 whitespace-nowrap">{s.seller}</td>
@@ -188,7 +187,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
                         <span className="mt-1 flex items-center gap-1">
                           <input type="date" aria-label={`${s.customer} 개통 예정일 변경`} min={s.receivedAt} value={dates[s.id] ?? s.scheduledAt} onChange={(e) => setDates({ ...dates, [s.id]: e.target.value })} className="h-7 rounded border border-line px-1 text-xs" />
                           {dates[s.id] && dates[s.id] !== s.scheduledAt && (
-                            <button type="button" disabled={busyKey === s.id} onClick={() => void reschedule(s)} className="rounded bg-brand px-2 py-1 text-[11px] font-semibold text-white">
+                            <button type="button" disabled={busyKey !== null} onClick={() => void reschedule(s)} className="rounded bg-brand px-2 py-1 text-[11px] font-semibold text-white">
                               변경
                             </button>
                           )}

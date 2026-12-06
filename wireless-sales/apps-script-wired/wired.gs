@@ -23,7 +23,8 @@
  *   op "ping"     → { handler, sheets }
  *   op "list"     → { sales: [...], invalidRows }
  *   op "create"   { requestId, sale(saleType·products·plans …), by } → { sale, duplicate }  (접수 1행 + 상품 행)
- *   op "lineOpen" { lineId, version, done: true|false, by } → { sale }   상품 1개 개통 완료/해제
+ *   op "lineOpen" { lineId, version, done: true|false, by } → { sale }   기존 상품 1개 개통 완료/해제
+ *   op "groupOpen" { id, version, requestId, group, lines, done, by } → { sale }   접수의 개통 묶음 완료/해제
  *   op "open"     { id, version, done: true|false, by } → { sale }       1차 이전 등록(상품 행 없음)만
  *   op "renewConfirm" { id, version, done, by } → { sale }  3차: GTT 없는 약정갱신 접수의 예산 확정/해제 (점장 직접).
  *                        접수 행의 개통완료·일시·처리자 칸에 저장 (상품 행은 그대로 — 신규 개통 완료로 세지 않음), 이력: 유선예산수정이력
@@ -124,13 +125,14 @@ function kwHandle_(body) {
   if (op === "list") return kwList_(ss);
   if (op === "history") return kwHistory_(ss, body);
   if (op === "retypePreview") return kwRetypePreview_(ss);
-  if (["create", "open", "lineOpen", "renewConfirm", "schedule", "memo", "budget", "spotAdd", "spotCancel", "lineRetype", "edit", "delete", "restore", "journalRevert"].indexOf(op) < 0) return { ok: false, message: "알 수 없는 유선 작업입니다." };
+  if (["create", "open", "lineOpen", "groupOpen", "renewConfirm", "schedule", "memo", "budget", "spotAdd", "spotCancel", "lineRetype", "edit", "delete", "restore", "journalRevert"].indexOf(op) < 0) return { ok: false, message: "알 수 없는 유선 작업입니다." };
 
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) return { ok: false, message: "다른 저장이 진행 중입니다. 잠시 후 다시 시도해 주세요.", busy: true };
   try {
     if (op === "create") return kwCreate_(ss, body);
     if (op === "lineOpen") return kwLineOpen_(ss, body);
+    if (op === "groupOpen") return kwGroupOpen_(ss, body);
     if (op === "spotAdd") return kwSpotAdd_(ss, body);
     if (op === "spotCancel") return kwSpotCancel_(ss, body);
     if (op === "lineRetype") return kwLineRetype_(ss, body);
@@ -640,6 +642,65 @@ function kwLineOpen_(ss, body) {
   var back = null;
   for (var j = 0; saved && j < saved.lines.length; j++) if (saved.lines[j].id === body.lineId) back = saved.lines[j];
   if (!back || back.opened !== body.done || back.version !== cur.version + 1) return { ok: false, message: "저장 후 확인에 실패했습니다. 새로고침해 확인해 주세요." };
+  return { ok: true, message: "저장했습니다.", sale: saved };
+}
+
+/** 접수 안의 인터넷·TV 그룹 또는 GTT 그룹을 한 번에 완료/해제한다. */
+function kwGroupOpen_(ss, body) {
+  if ((body.group !== "standard" && body.group !== "gtt") || typeof body.done !== "boolean" || !Array.isArray(body.lines)) {
+    return { ok: false, message: "개통 완료 요청을 확인해 주세요." };
+  }
+  var p = kwPrepare_(ss, body, "사용");
+  if (p.error) return { ok: false, message: p.error, conflict: !!p.conflict, sale: p.sale };
+  if (p.duplicate) return { ok: !!p.sale, sale: p.sale, message: "이미 처리된 개통 요청입니다." };
+  var selected = kwSaleLineRows_(p.lrows, p.cur.id, "사용").filter(function (item) {
+    var line = item.line;
+    return kwIsOpenTarget_(line.saleType, line.product) && (line.product === "GTT") === (body.group === "gtt");
+  });
+  if (selected.length === 0 || selected.length !== body.lines.length || selected.some(function (item) {
+    return !body.lines.some(function (expected) {
+      return expected && expected.id === item.line.id && expected.version === item.line.version;
+    });
+  })) return { ok: false, conflict: true, message: "상품 정보가 바뀌었습니다. 새로고침한 뒤 다시 확인해 주세요.", sale: p.cur };
+
+  var date = p.cur.scheduledAt;
+  if (body.done && !kwIsDate_(date)) return { ok: false, message: "개통 예정일을 먼저 확인해 주세요." };
+  var by = kwStr_(body.by, 40) && body.by ? body.by : "관리자";
+  var now = kwNow_();
+  var before = [];
+  var labels = [];
+  var changedRows = [];
+  selected.forEach(function (item) {
+    var line = item.line;
+    if (line.opened === body.done && (!body.done || line.openedAt === date)) return;
+    var row = p.lrows[item.idx];
+    changedRows.push(item.idx);
+    before.push({ id: line.id, values: row.map(function (value) { return value instanceof Date ? kwStamp_(value) : value; }) });
+    labels.push(line.product + " No." + line.no);
+    row[KW_L["개통완료"]] = body.done ? "Y" : "N";
+    row[KW_L["개통완료일시"]] = body.done ? date : "";
+    row[KW_L["개통처리자"]] = body.done ? by : "";
+    row[KW_L["수정일시"]] = now;
+    row[KW_L["버전"]] = String(line.version + 1);
+  });
+  if (before.length === 0) return { ok: false, message: "이미 요청한 개통 상태입니다." };
+  var action = body.done ? "묶음 개통 완료" : "묶음 개통 완료 해제";
+  var journal = kwJournalStart_(ss, body.requestId, p.cur.id, action, { lines: before }, { added: [] }, by);
+  var from = KW_L["개통완료"];
+  var to = KW_L["버전"] + 1;
+  changedRows.forEach(function (idx) {
+    p.lineSheet.getRange(idx + 2, from + 1, 1, to - from).setValues([p.lrows[idx].slice(from, to)]);
+  });
+  var saved = kwLoadSale_(ss, p.cur.id);
+  if (!saved || selected.some(function (item) {
+    return !saved.lines.some(function (line) {
+      return line.id === item.line.id && line.opened === body.done && line.openedAt === (body.done ? date : "");
+    });
+  })) return { ok: false, message: "개통 저장을 확인하지 못했습니다. 판매내역의 진행 중 작업을 확인해 주세요." };
+  kwLog_(ss, KW_OPEN_LOG, p.cur.id, labels.join(", ") + " " + action,
+    selected.map(function (item) { return item.line.opened ? item.line.openedAt : "미완료"; }).join(", "),
+    body.done ? "완료 (" + date + ")" : "미완료", by);
+  kwJournalFinish_(ss, journal, "완료");
   return { ok: true, message: "저장했습니다.", sale: saved };
 }
 
@@ -1361,8 +1422,9 @@ function kwChange_(ss, body) {
     if (typeof body.done !== "boolean") return { ok: false, message: "완료 여부가 없습니다." };
     if (cur.lines.length > 0) return { ok: false, message: "상품별 판매가 있는 접수입니다. 상품마다 개통 완료를 체크해 주세요." };
     if (cur.opened === body.done) return { ok: false, message: body.done ? "이미 개통 완료입니다." : "이미 미완료 상태입니다." };
+    if (body.done && !kwIsDate_(cur.scheduledAt)) return { ok: false, message: "개통 예정일을 먼저 확인해 주세요." };
     setText("개통완료", body.done ? "Y" : "N");
-    setText("개통완료일시", body.done ? now : "");
+    setText("개통완료일시", body.done ? cur.scheduledAt : "");
     setText("개통처리자", body.done ? by : "");
     kwLog_(ss, KW_OPEN_LOG, body.id, body.done ? "개통 완료" : "개통 완료 해제",
       cur.opened ? "완료 (" + cur.openedAt + ")" : "미완료", body.done ? "완료" : "미완료", by);

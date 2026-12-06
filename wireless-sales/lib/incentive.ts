@@ -1,7 +1,7 @@
 import { STAFF, staffIdForName } from "@/lib/data/staff-list";
 import { saleMetrics } from "@/lib/product-metrics";
 import type { SheetSale } from "@/lib/sheet-record";
-import { unitsOf, unitSaleType } from "@/lib/wired/calc";
+import { unitActivationDate, unitsOf, unitSaleType } from "@/lib/wired/calc";
 import type { WiredSale } from "@/lib/wired/types";
 
 export const INCENTIVE_METRICS = [
@@ -73,9 +73,7 @@ export function incentiveCounts(month: string, wireless: SheetSale[], wired: Wir
 
   for (const sale of wired) {
     for (const unit of unitsOf(sale)) {
-      const openedAt = unit.line ? unit.line.openedAt : sale.openedAt;
-      if (!unit.opened || openedAt.slice(0, 7) !== month ||
-          unitSaleType(unit) !== "순신규") continue;
+      if (!unit.opened || unitActivationDate(unit).slice(0, 7) !== month || unitSaleType(unit) !== "순신규") continue;
       const counts = countsFor(sale.seller);
       if (counts) counts.newWired += 1;
     }

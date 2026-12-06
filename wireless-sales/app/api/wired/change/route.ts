@@ -28,13 +28,21 @@ function parseChange(o: Record<string, unknown>): WiredChange | string {
     case "renewConfirm":
       if (typeof o.done !== "boolean") return "확정 여부가 없습니다.";
       return { op: "renewConfirm", ...base, done: o.done };
+    case "groupOpen":
     case "lineRetype": {
       const ls = o.lines;
-      if (!Array.isArray(ls) || ls.length < 1 || ls.length > 8) return "바꿀 GTT 상품 정보가 없습니다. 새로고침해 주세요.";
+      if (!Array.isArray(ls) || ls.length < 1 || ls.length > 8) return "변경할 상품 정보가 없습니다. 새로고침해 주세요.";
       const lines: { id: string; version: number }[] = [];
       for (const x of ls as Record<string, unknown>[]) {
         if (!x || typeof x.id !== "string" || !WIRED_LINE_ID_RE.test(x.id) || typeof x.version !== "number" || !Number.isInteger(x.version) || x.version < 1) return "상품 판매 ID 가 올바르지 않습니다.";
         lines.push({ id: x.id, version: x.version });
+      }
+      if (o.op === "groupOpen") {
+        if ((o.group !== "standard" && o.group !== "gtt") || typeof o.done !== "boolean" ||
+            typeof o.requestId !== "string" || !/^req-[0-9a-z-]{6,60}$/.test(o.requestId)) {
+          return "개통 완료 요청을 확인해 주세요.";
+        }
+        return { op: "groupOpen", ...base, lines, group: o.group, done: o.done, requestId: o.requestId };
       }
       return { op: "lineRetype", ...base, lines };
     }
