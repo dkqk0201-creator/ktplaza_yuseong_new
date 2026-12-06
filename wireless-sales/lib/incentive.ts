@@ -1,5 +1,5 @@
 import { STAFF, staffIdForName } from "@/lib/data/staff-list";
-import { dongpanType, saleMetrics } from "@/lib/product-metrics";
+import { saleMetrics } from "@/lib/product-metrics";
 import type { SheetSale } from "@/lib/sheet-record";
 import { unitActivationDate, unitsOf, unitSaleType } from "@/lib/wired/calc";
 import type { WiredSale } from "@/lib/wired/types";
@@ -99,18 +99,12 @@ export function incentiveCounts(month: string, wireless: SheetSale[], wired: Wir
     counts.portIn += Number(metrics.portIn || metrics.umnp);
     counts.doubleScho += Number(metrics.postpaid && sale.plan.includes("더블") && sale.plan.includes("스초"));
     counts.second += Number(metrics.second);
+    counts.dongpan += Number(!!metrics.dongpan);
+    counts.shindong += Number(metrics.dongpan === "신동");
     counts.card += Number(metrics.card);
   }
 
   for (const sale of wired) {
-    const dongpan = dongpanType(sale.dongpan);
-    if (dongpan && sale.receivedAt.slice(0, 7) === month) {
-      const counts = countsFor(sale.seller);
-      if (counts) {
-        counts.dongpan += 1;
-        if (dongpan === "신동") counts.shindong += 1;
-      }
-    }
     for (const unit of unitsOf(sale)) {
       if (!unit.opened || unitActivationDate(unit).slice(0, 7) !== month || unitSaleType(unit) !== "순신규") continue;
       const counts = countsFor(sale.seller);
