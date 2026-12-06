@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { formatNumber } from "@/lib/format";
 import { previousMonth } from "@/lib/month-sheet";
 import {
-  INCENTIVE_BUDGETS, INCENTIVE_METRICS, incentivePayouts,
+  INCENTIVE_BUDGETS, INCENTIVE_METRICS, incentiveExclusionError, incentiveManagerRate, incentivePayouts, wirelessExclusionLimit,
   type IncentiveRow, type IncentiveSettings,
 } from "@/lib/incentive";
 
@@ -91,10 +91,13 @@ function IncentiveMonth({ month }: { month: string }) {
   const budgetTotals = payouts.map((payout) =>
     incomplete || !payout ? null : payout.amounts.reduce((sum, amount) => sum + amount, 0),
   );
+  const rate = incentiveManagerRate(settings.budgets);
+  const additionTotal = Object.values(settings.additions).reduce((sum, entry) => sum + entry.amount, 0);
+  const exclusionError = incentiveExclusionError(settings);
   const changed = JSON.stringify(data.settings) !== JSON.stringify(settings);
 
   async function save() {
-    if (!data || !settings || !canEdit || saving || (!changed && data.revision !== null)) return;
+    if (!data || !settings || !canEdit || saving || exclusionError || (!changed && data.revision !== null)) return;
     setSaving(true);
     setMessage("");
     try {
@@ -118,7 +121,7 @@ function IncentiveMonth({ month }: { month: string }) {
 
   return (
     <>
-      <form className="space-y-4 rounded-xl border border-line bg-white p-4" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+      <form id="incentive-settings" className="space-y-4 rounded-xl border border-line bg-white p-4" onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <fieldset disabled={saving} className="grid gap-3 sm:grid-cols-3">
           <legend className="mb-2 font-bold">지급 예산</legend>
           {INCENTIVE_BUDGETS.map(([key, label]) => (
@@ -133,7 +136,22 @@ function IncentiveMonth({ month }: { month: string }) {
                 }} />
             </label>
           ))}
+          <label className="text-sm">
+            무선 제외금액 (원)
+            <input className={field} type="number" min="0" max={wirelessExclusionLimit(settings.budgets)} step="1"
+              readOnly={!canEdit} value={settings.wirelessExcluded || ""}
+              onChange={(e) => setSettings({ ...settings, wirelessExcluded: e.target.value === "" ? 0 : e.target.valueAsNumber })} />
+          </label>
+          <p className="self-end text-sm text-ink-sub sm:col-span-2">
+            점장 {rate}% · 무선 직원 포인트 배분액 {payoutText(settings.budgets.wireless === null || exclusionError ? null : wirelessExclusionLimit(settings.budgets) - settings.wirelessExcluded)}
+          </p>
         </fieldset>
+        {settings.wirelessExcluded > 0 && !exclusionError && (
+          <p className="text-xs text-ink-sub">
+            무선 제외금액 {formatNumber(settings.wirelessExcluded)}원 · 직원 추가금액 {formatNumber(additionTotal)}원 · 미지정 {formatNumber(settings.wirelessExcluded - additionTotal)}원
+          </p>
+        )}
+        {exclusionError && <p role="alert" className="text-sm font-medium text-rose-700">{exclusionError}</p>}
         <fieldset disabled={saving} className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <legend className="mb-2 font-bold">건당 포인트</legend>
           {INCENTIVE_METRICS.map(([key, label]) => (
@@ -153,7 +171,7 @@ function IncentiveMonth({ month }: { month: string }) {
         <div className="flex flex-wrap items-center gap-3">
           {canEdit ? (
             <>
-              <button type="submit" disabled={saving || (!changed && data.revision !== null)} className="rounded-lg bg-brand px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+              <button type="submit" disabled={saving || !!exclusionError || (!changed && data.revision !== null)} className="rounded-lg bg-brand px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
                 {saving ? "저장 중…" : "월 설정 저장"}
               </button>
               {editing && (
@@ -185,7 +203,7 @@ function IncentiveMonth({ month }: { month: string }) {
           <caption className="p-4 text-left font-bold">
             직원별 실적 및 지급 예상액
             {!incomplete && budgetTotals.some((amount) => amount !== null) && INCENTIVE_BUDGETS.some(([key]) => settings.budgets[key] === null) && (
-              <span className="mt-1 block text-xs font-normal text-ink-sub">지급 합계에는 입력한 예산만 포함됩니다.</span>
+              <span className="mt-1 block text-xs font-normal text-ink-sub">지급 합계에는 입력한 예산에서 배분한 금액과 직원 추가금액이 포함됩니다.</span>
             )}
           </caption>
           <thead className="bg-zinc-50">
@@ -193,20 +211,58 @@ function IncentiveMonth({ month }: { month: string }) {
               <th scope="col" className="p-3 text-left">직원</th>
               {INCENTIVE_METRICS.map(([key, label]) => <th scope="col" key={key} className="p-3">{label}</th>)}
               <th scope="col" className="p-3">포인트</th>
-              {INCENTIVE_BUDGETS.map(([key, label]) => <th scope="col" key={key} className="p-3">{label}</th>)}
+              {INCENTIVE_BUDGETS.map(([key, label]) => (
+                <Fragment key={key}>
+                  <th scope="col" className="p-3">{label}</th>
+                  {key === "wireless" && <th scope="col" className="p-3">추가금액</th>}
+                </Fragment>
+              ))}
               <th scope="col" className="p-3">지급 합계</th>
             </tr>
           </thead>
           <tbody>
             {data.rows.map((row, index) => {
               const amounts = payouts.map((payout) => incomplete ? null : payout?.amounts[index] ?? null);
-              const total = sumEntered(amounts);
+              const addition = settings.additions[row.id] ?? { amount: 0, policy: "" };
+              const total = incomplete || exclusionError ? null : sumEntered([...amounts, addition.amount || null]);
+              function setAddition(next: typeof addition) {
+                if (!settings) return;
+                const additions = { ...settings.additions };
+                if (next.amount || next.policy) additions[row.id] = next;
+                else delete additions[row.id];
+                setSettings({ ...settings, additions });
+              }
               return (
                 <tr key={row.id} className="border-t border-line">
-                  <th scope="row" className="p-3 text-left">{row.name}{row.manager ? " (점장 20%)" : ""}</th>
+                  <th scope="row" className="p-3 text-left">{row.name}{row.manager ? ` (점장 ${rate}%)` : ""}</th>
                   {INCENTIVE_METRICS.map(([key]) => <td key={key} className="p-3">{formatNumber(row.counts[key])}</td>)}
                   <td className="p-3">{scores[index] / 100}</td>
-                  {amounts.map((amount, i) => <td key={INCENTIVE_BUDGETS[i][0]} className="p-3">{payoutText(amount)}</td>)}
+                  {amounts.map((amount, i) => {
+                    const key = INCENTIVE_BUDGETS[i][0];
+                    return (
+                      <Fragment key={key}>
+                        <td className="p-3">{payoutText(amount)}</td>
+                        {key === "wireless" && (
+                          <td className="p-3">
+                            {row.manager ? "—" : (
+                              <div className="ml-auto w-28">
+                                <input form="incentive-settings" type="number" min="0" max={settings.wirelessExcluded} step="1"
+                                  aria-label={`${row.name} 추가금액`} readOnly={!canEdit || saving}
+                                  className="w-full rounded border border-line px-2 py-1 text-right"
+                                  value={addition.amount || ""} placeholder="0"
+                                  onChange={(e) => setAddition({ ...addition, amount: e.target.value === "" ? 0 : e.target.valueAsNumber })} />
+                                <input form="incentive-settings" aria-label={`${row.name} 정책명`} maxLength={100}
+                                  readOnly={!canEdit || saving} placeholder="정책명"
+                                  className="mt-1 w-full rounded border border-line px-2 py-1 text-xs"
+                                  value={addition.policy}
+                                  onChange={(e) => setAddition({ ...addition, policy: e.target.value })} />
+                              </div>
+                            )}
+                          </td>
+                        )}
+                      </Fragment>
+                    );
+                  })}
                   <td className="p-3 font-semibold">{payoutText(total)}</td>
                 </tr>
               );
@@ -216,7 +272,12 @@ function IncentiveMonth({ month }: { month: string }) {
             {!incomplete && payouts.some((payout) => payout && payout.unallocated > 0) && (
               <tr>
                 <th scope="row" colSpan={10} className="p-3 text-left">직원 포인트 0점으로 미배분</th>
-                {payouts.map((payout, i) => <td key={INCENTIVE_BUDGETS[i][0]} className="p-3">{payoutText(payout?.unallocated ?? null)}</td>)}
+                {payouts.map((payout, i) => (
+                  <Fragment key={INCENTIVE_BUDGETS[i][0]}>
+                    <td className="p-3">{payoutText(payout?.unallocated ?? null)}</td>
+                    {INCENTIVE_BUDGETS[i][0] === "wireless" && <td />}
+                  </Fragment>
+                ))}
                 <td />
               </tr>
             )}
@@ -226,8 +287,13 @@ function IncentiveMonth({ month }: { month: string }) {
                 <td key={key} className="p-3">{formatNumber(data.rows.reduce((sum, row) => sum + row.counts[key], 0))}</td>
               ))}
               <td className="p-3">{formatNumber(scores.reduce((sum, score) => sum + score, 0) / 100)}</td>
-              {budgetTotals.map((amount, i) => <td key={INCENTIVE_BUDGETS[i][0]} className="p-3">{payoutText(amount)}</td>)}
-              <td className="p-3">{payoutText(sumEntered(budgetTotals))}</td>
+              {budgetTotals.map((amount, i) => (
+                <Fragment key={INCENTIVE_BUDGETS[i][0]}>
+                  <td className="p-3">{payoutText(amount)}</td>
+                  {INCENTIVE_BUDGETS[i][0] === "wireless" && <td className="p-3">{payoutText(incomplete || exclusionError ? null : additionTotal || null)}</td>}
+                </Fragment>
+              ))}
+              <td className="p-3">{payoutText(incomplete || exclusionError ? null : sumEntered([...budgetTotals, additionTotal || null]))}</td>
             </tr>
           </tfoot>
         </table>

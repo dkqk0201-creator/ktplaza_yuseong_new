@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { POST } from "@/app/api/incentive/route";
 import { STAFF } from "@/lib/data/staff-list";
-import { DEFAULT_POINTS, incentiveCounts, incentivePayouts } from "@/lib/incentive";
+import { DEFAULT_POINTS, incentiveCounts, incentiveManagerRate, incentivePayouts, parseIncentiveSettings } from "@/lib/incentive";
 import type { SheetSale } from "@/lib/sheet-record";
 import type { WiredSale } from "@/lib/wired/types";
 import { DEFAULT_FILES } from "../harness/gas.ts";
@@ -13,6 +13,8 @@ const first = STAFF[2];
 const second = STAFF[3];
 const settings = {
   points: DEFAULT_POINTS,
+  wirelessExcluded: 0,
+  additions: {},
   budgets: { wireless: 1001, cash: 105, wired: 100 },
 };
 
@@ -60,7 +62,10 @@ test("월 설정 저장·이월과 동시 수정 보호, 무선장표 변경 없
   assert.equal(saved.ok, true, saved.message);
   assert.deepEqual(saved.settings, settings);
   assert.equal((await post(null)).ok, false);
-  const revised = { ...settings, budgets: { ...settings.budgets, wired: 500 } };
+  const revised = {
+    ...settings, budgets: { ...settings.budgets, wired: 500 }, wirelessExcluded: 300,
+    additions: { [first.id]: { amount: 200, policy: "추가 정책" } },
+  };
   const updated = await post(saved.revision, revised);
   assert.equal(updated.ok, true, updated.message);
   assert.notEqual(updated.revision, saved.revision);
@@ -73,4 +78,28 @@ test("월 설정 저장·이월과 동시 수정 보호, 무선장표 변경 없
   assert.equal(next.current, null);
   assert.deepEqual(next.previousPoints, settings.points);
   assert.equal(JSON.stringify(ss.month().rows), before);
+});
+
+test("합산 예산의 배율을 먼저 적용하고 무선 제외금액은 포인트 배분에서 차감", () => {
+  const wireless = 4000000;
+  assert.equal(incentiveManagerRate({ wireless, cash: 999999, wired: null }), 20);
+  assert.equal(incentiveManagerRate({ wireless, cash: 1000000, wired: null }), 25);
+  assert.equal(incentiveManagerRate({ wireless, cash: 5000000, wired: 999999 }), 25);
+  assert.equal(incentiveManagerRate({ wireless, cash: 5000000, wired: 1000000 }), 30);
+  const sale = { staff: first.name, category: "기기변경", plan: "", dongpan: "", secondPerformance: "", jeca: "", activatedAt: "2026-10-13" } as SheetSale;
+  const { rows } = incentiveCounts("2026-10", [sale], []);
+  const value = {
+    ...settings, budgets: { wireless, cash: 1000000, wired: null }, wirelessExcluded: 300000,
+    additions: { [first.id]: { amount: 250000, policy: "직원 정책" } },
+  };
+  const p = incentivePayouts(rows, value).payouts;
+  assert.equal(p[0]!.amounts[rows.findIndex((row) => row.manager)], 1000000);
+  assert.equal(p[0]!.amounts[rows.findIndex((row) => row.id === first.id)], 2700000);
+  assert.equal(p[0]!.amounts.reduce((sum, amount) => sum + amount, 0), 3700000);
+  assert.equal(p[1]!.amounts.reduce((sum, amount) => sum + amount, 0), 1000000);
+  assert.equal(parseIncentiveSettings({ ...value, wirelessExcluded: 249999 }), null);
+  assert.equal(parseIncentiveSettings({ ...value, wirelessExcluded: 3000001 }), null);
+  assert.equal(parseIncentiveSettings({ ...settings, wirelessExcluded: undefined, additions: undefined })?.wirelessExcluded, 0);
+  const odd = incentivePayouts(rows, { ...settings, budgets: { wireless: 4, cash: 4, wired: 4 } }).payouts;
+  assert.equal(odd.reduce((sum, bucket) => sum + bucket!.amounts[rows.findIndex((row) => row.manager)], 0), 2);
 });
