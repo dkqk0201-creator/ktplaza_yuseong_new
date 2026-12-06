@@ -7,9 +7,10 @@ import {
   gobulbiAmountError,
   gobulbiContentError,
   gobulbiSellerError,
-  isCurrentMonth,
+  canRegisterGobulbi,
   type GobulbiBefore,
 } from "@/lib/gobulbi";
+import { isValidDate } from "@/lib/spot-bulk";
 import type { GobulbiResponse } from "@/lib/gobulbi-api";
 import {
   AppsScriptError,
@@ -24,7 +25,7 @@ import {
  * 화면 → (이 API, 비밀값은 서버에만) → Apps Script gobulbi.gs → 별도 시트 "고불비사용내역" 에만 저장.
  * 월별 무선장표(N·U·AB·AC 수식·판매정보)에는 아무것도 쓰지 않는다.
  *   GET  /api/budget/gobulbi?month=2026-10                      → 그 달 내역(삭제 제외)·합계
- *   POST { op: "create", month, id, content, amount, seller }  → 신규 등록 (이번 달만, 지급일 자동)
+ *   POST { op: "create", month, payDate?, id, content, amount, seller }  → 신규 등록 (지난달은 실제 지급일 필수)
  *   POST { op: "update", id, before, content, amount, seller } → 수정 (지급일 그대로)
  *   POST { op: "delete", id, before }                          → 삭제 (행은 남기고 삭제 상태)
  * Apps Script 가 저장을 확인해 준 경우에만 ok: true 를 돌려준다.
@@ -87,12 +88,12 @@ export async function GET(request: Request) {
 
 /**
  * 판매자로 고를 수 있는 이름:
- *   등록 → 이번 달(한국 시간) 근무 중인 직원만 (마지막 근무월이 지난 직원 제외)
+ *   등록 → 선택한 지급월에 근무한 직원
  *   수정 → 이번 달 근무 중인 직원 + 그 내역의 원래 판매자 (판매자를 그대로 두고 다른 내용만 고칠 수 있게).
  *          원래 판매자(before.seller)가 실제 기록과 같은지는 Apps Script 가 다시 확인한다 (다르면 거부).
  */
-function allowedSellers(op: "create" | "update", before: unknown): string[] {
-  const active = activeStaffNames(todayInKorea().slice(0, 7));
+function allowedSellers(op: "create" | "update", before: unknown, month: string): string[] {
+  const active = activeStaffNames(month);
   if (op === "update" && before && typeof before === "object") {
     const original = (before as Record<string, unknown>).seller;
     if (typeof original === "string" && original.trim() && !active.includes(original.trim())) {
@@ -136,6 +137,20 @@ export async function POST(request: Request) {
     return reply({ ok: false, message: "요청 형식이 올바르지 않습니다." }, 400);
   }
 
+  const today = todayInKorea();
+  const currentMonth = today.slice(0, 7);
+  const month = typeof input.month === "string" ? input.month : "";
+  const payDate = typeof input.payDate === "string" ? input.payDate : "";
+  if (op === "create") {
+    if (!MONTH_RE.test(month)) return reply({ ok: false, message: "월 형식이 올바르지 않습니다." }, 400);
+    if (!canRegisterGobulbi(month, today)) {
+      return reply({ ok: false, message: "고불비사용은 이번 달과 지난달에 등록할 수 있습니다." }, 400);
+    }
+    if (month !== currentMonth && (!isValidDate(payDate) || payDate.slice(0, 7) !== month)) {
+      return reply({ ok: false, message: "지난달의 실제 지급일을 입력해 주세요." }, 400);
+    }
+  }
+
   let fields: { content: string; amount: number; seller: string } | null = null;
   if (op !== "delete") {
     const content = typeof input.content === "string" ? input.content.trim() : "";
@@ -143,22 +158,14 @@ export async function POST(request: Request) {
     const problem =
       gobulbiContentError(content) ??
       gobulbiAmountError(input.amount) ??
-      gobulbiSellerError(seller, allowedSellers(op, input.before));
+      gobulbiSellerError(seller, allowedSellers(op, input.before, op === "create" ? month : currentMonth));
     if (problem) return reply({ ok: false, message: problem }, 400);
     fields = { content, amount: input.amount as number, seller };
   }
 
   if (op === "create") {
-    const month = typeof input.month === "string" ? input.month : "";
-    if (!MONTH_RE.test(month)) return reply({ ok: false, message: "월 형식이 올바르지 않습니다." }, 400);
-    if (!isCurrentMonth(month, todayInKorea())) {
-      return reply(
-        { ok: false, message: "고불비사용 신규 등록은 이번 달 화면에서만 할 수 있습니다. 지난달은 조회·수정·삭제만 됩니다." },
-        400,
-      );
-    }
     try {
-      const r = await createGobulbiInAppsScript(month, id, fields!);
+      const r = await createGobulbiInAppsScript(month, id, fields!, month === currentMonth ? undefined : payDate);
       return reply(
         { ok: true, message: r.message || "고불비사용을 등록했습니다.", item: r.item, duplicate: r.duplicate },
         200,

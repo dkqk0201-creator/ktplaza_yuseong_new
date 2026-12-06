@@ -7,6 +7,7 @@ import {
   GOBULBI_CONTENT_MAX,
   GOBULBI_SHEET,
   beforeOf,
+  canRegisterGobulbi,
   gobulbiAmountError,
   gobulbiContentError,
   gobulbiSellerError,
@@ -18,10 +19,11 @@ import {
 } from "@/lib/gobulbi";
 import { postGobulbi } from "@/lib/gobulbi-api";
 import { monthDayText } from "@/lib/sale-display";
+import { isValidDate } from "@/lib/spot-bulk";
 
 /*
  * 예산관리 → 고불비사용 카드를 누르면 열리는 내역 (선택한 월, 지급일 기준, 삭제 제외).
- * 신규 등록은 이번 달만 · 지난달은 조회·수정·삭제만. 지급일은 등록 시 자동, 수정 불가.
+ * 이번 달은 지급일 자동 기록, 지난달은 실제 지급일을 입력한다.
  * 저장은 서버(Apps Script)가 확인해 준 경우에만 성공으로 표시한다.
  */
 
@@ -46,7 +48,6 @@ function Won({ value, strong = false }: { value: number; strong?: boolean }) {
 export function GobulbiPanel({
   month,
   monthLabel,
-  isCurrentMonth,
   load,
   onChanged,
   onClose,
@@ -54,8 +55,6 @@ export function GobulbiPanel({
 }: {
   month: string;
   monthLabel: string;
-  /** 이번 달(한국 시간)이면 신규 등록 가능 */
-  isCurrentMonth: boolean;
   load: GobulbiLoad;
   /** 등록·수정·삭제 성공 후: 안내 문구 + 목록·예산 다시 불러오기 */
   onChanged: (message: string) => void;
@@ -125,7 +124,7 @@ export function GobulbiPanel({
           )}
 
           <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
-            {isCurrentMonth ? (
+            {canRegisterGobulbi(month, todayInKorea()) ? (
               <button
                 type="button"
                 onClick={() => setForm({ mode: "create", id: newGobulbiId() })}
@@ -136,7 +135,7 @@ export function GobulbiPanel({
               </button>
             ) : (
               <span className="text-xs text-ink-sub">
-                지난달은 조회·수정·삭제만 할 수 있습니다 (신규 등록은 이번 달 화면에서).
+                신규 등록은 이번 달과 지난달 화면에서 할 수 있습니다.
               </span>
             )}
             <span className="ml-auto text-xs text-ink-muted">내역을 누르면 수정·삭제</span>
@@ -275,6 +274,12 @@ function GobulbiForm({
   onSaved: (message: string) => void;
 }) {
   const editing = form.mode === "edit" ? form.item : null;
+  const today = todayInKorea();
+  const backdated = form.mode === "create" && month !== today.slice(0, 7);
+  const [payDate, setPayDate] = useState("");
+  const dateProblem = backdated && (!isValidDate(payDate) || payDate.slice(0, 7) !== month)
+    ? "선택한 달의 실제 지급일을 입력해 주세요."
+    : null;
   const [content, setContent] = useState(editing?.content ?? "");
   const [amountText, setAmountText] = useState(editing ? String(editing.amount) : "");
   const [seller, setSeller] = useState(editing?.seller ?? "");
@@ -289,12 +294,12 @@ function GobulbiForm({
   const amount = parseGobulbiAmount(amountText);
   const contentProblem = gobulbiContentError(content);
   const amountProblem = amount === null ? "금액은 숫자로 입력해 주세요 (예: 50000 또는 5만)." : gobulbiAmountError(amount);
-  // 판매자 선택: 이번 달 근무 중인 직원 (+ 수정이면 원래 판매자 — 지금은 근무하지 않아도 그대로 둘 수 있음)
-  const activeSellers = activeStaffNames(todayInKorea().slice(0, 7));
+  // 등록은 지급월 근무자, 수정은 이번 달 근무자와 기존 판매자를 표시한다.
+  const activeSellers = activeStaffNames(editing ? today.slice(0, 7) : month);
   const keptSeller = editing && editing.seller && !activeSellers.includes(editing.seller) ? editing.seller : null;
   const sellerOptions = keptSeller ? [...activeSellers, keptSeller] : activeSellers;
   const sellerProblem = gobulbiSellerError(seller, sellerOptions);
-  const invalid = !!(contentProblem || amountProblem || sellerProblem);
+  const invalid = !!(dateProblem || contentProblem || amountProblem || sellerProblem);
   const unchanged =
     !!editing &&
     editing.content === content.trim() &&
@@ -311,7 +316,7 @@ function GobulbiForm({
     const res =
       form.mode === "create"
         ? // 같은 입력창에서 다시 눌러도 같은 ID → Apps Script 가 중복 저장하지 않는다
-          await postGobulbi({ op: "create", month, id: form.id, ...fields })
+          await postGobulbi({ op: "create", month, id: form.id, ...(backdated ? { payDate } : {}), ...fields })
         : await postGobulbi({ op: "update", id: form.item.id, before: beforeOf(form.item), ...fields });
     setBusy(null);
     if (res.ok) onSaved(res.message);
@@ -343,10 +348,27 @@ function GobulbiForm({
     >
       <p className="text-sm font-bold text-ink">
         {editing ? "고불비사용 수정" : "고불비사용 등록"}
-        <span className="ml-2 text-xs font-normal text-ink-muted">
-          지급일 {editing ? `${monthDayText(editing.payDate)} (수정 불가)` : "= 오늘 (등록 시 자동 기록)"}
-        </span>
+        {!backdated && (
+          <span className="ml-2 text-xs font-normal text-ink-muted">
+            지급일 {editing ? `${monthDayText(editing.payDate)} (수정 불가)` : "= 오늘 (등록 시 자동 기록)"}
+          </span>
+        )}
       </p>
+      {backdated && (
+        <label className="mt-3 block max-w-xs text-xs font-semibold text-ink-sub">
+          지급일
+          <input
+            type="date"
+            value={payDate}
+            onChange={(e) => setPayDate(e.target.value)}
+            min={`${month}-01`}
+            max={`${month}-${new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).getUTCDate()}`}
+            className={fieldClass}
+            disabled={!!busy}
+            required
+          />
+        </label>
+      )}
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-[1fr_10rem_9rem]">
         <label className="block text-xs font-semibold text-ink-sub">
           내용
@@ -395,7 +417,7 @@ function GobulbiForm({
       </div>
       {touched && invalid && (
         <ul role="alert" className="mt-2 space-y-0.5 text-xs font-semibold text-rose-600">
-          {[contentProblem, amountProblem, sellerProblem].filter(Boolean).map((p) => (
+          {[dateProblem, contentProblem, amountProblem, sellerProblem].filter(Boolean).map((p) => (
             <li key={p}>{p}</li>
           ))}
         </ul>

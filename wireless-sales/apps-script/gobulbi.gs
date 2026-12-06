@@ -6,8 +6,8 @@
  *   - 시트가 없으면 첫 등록 때 자동으로 만들고 1행에 제목을 쓴다 (숨기지 않음). 이미 있으면 그 시트를 쓴다.
  *     조회만 할 때는 시트를 만들지 않는다.
  *   - 1행 제목이 아래 WS_GOBULBI_HEADER 와 다르면 아무것도 쓰지 않는다 (잘못된 칸에 저장 방지).
- *   - 지급일 = 등록한 날(스프레드시트 시간대) 자동 기록, 수정 불가. 월별 합계는 지급일 기준.
- *   - 신규 등록은 이번 달만 (요청한 월이 오늘 날짜의 월과 다르면 거부).
+ *   - 지급일 = 이번 달은 등록한 날 자동 기록, 지난달은 실제 지급일 입력. 월별 합계는 지급일 기준.
+ *   - 신규 등록은 이번 달과 지난달만 가능. 지급일 수정 불가.
  *   - 삭제는 행을 지우지 않고 상태 "삭제" + 삭제일시를 남긴다. 삭제된 내역은 목록·합계에서 뺀다.
  *   - 고유 ID 는 웹앱이 입력창을 열 때 만든다. 같은 ID 로 다시 오면(재전송·두 번 누름) 새로 쓰지 않는다.
  *   - 수정·삭제는 화면에서 본 값(before)이 지금 시트 값과 같을 때만 한다 (그사이 누가 고쳤으면 거부).
@@ -264,10 +264,19 @@ function wsHandleGobulbi_(body) {
 
     if (op === "create") {
       var reqMonth = String(body.month || "");
-      if (reqMonth !== today.slice(0, 7)) {
-        return wsGobulbiFail_(
-          "고불비사용 신규 등록은 이번 달(" + today.slice(0, 7) + ")만 할 수 있습니다. 화면을 새로고침해 주세요.",
-        );
+      var currentMonth = today.slice(0, 7);
+      var monthStart = new Date(currentMonth + "-01T00:00:00Z");
+      monthStart.setUTCDate(0);
+      var previousMonth = monthStart.toISOString().slice(0, 7);
+      var payDate = today;
+      if (reqMonth !== currentMonth) {
+        if (reqMonth !== previousMonth) {
+          return wsGobulbiFail_("고불비사용은 이번 달과 지난달에 등록할 수 있습니다.");
+        }
+        payDate = String(body.payDate || "");
+        if (!wsSpotBulkIsDate_(payDate) || payDate.slice(0, 7) !== reqMonth) {
+          return wsGobulbiFail_("지난달의 실제 지급일을 입력해 주세요.");
+        }
       }
       var sheetC = wsGobulbiSheet_(ss, true);
       var problemC = wsGobulbiHeaderProblem_(sheetC);
@@ -281,6 +290,8 @@ function wsHandleGobulbi_(body) {
         var ex = existing[0];
         if (
           existing.length === 1 &&
+          ex.payDate.slice(0, 7) === reqMonth &&
+          (reqMonth === currentMonth || ex.payDate === payDate) &&
           ex.content === input.content &&
           ex.amount === input.amount &&
           ex.seller === input.seller
@@ -303,7 +314,7 @@ function wsHandleGobulbi_(body) {
       target.setValues([
         [
           id,
-          today,
+          payDate,
           wsGobulbiTextCell_(input.content),
           input.amount,
           input.seller,
@@ -315,7 +326,7 @@ function wsHandleGobulbi_(body) {
       ]);
       SpreadsheetApp.flush();
       var saved = wsGobulbiFind_(wsGobulbiRead_(sheetC, tz), id);
-      if (saved.length !== 1 || saved[0].amount !== input.amount || saved[0].content !== input.content) {
+      if (saved.length !== 1 || saved[0].payDate !== payDate || saved[0].amount !== input.amount || saved[0].content !== input.content) {
         return wsGobulbiFail_("저장 후 확인에 실패했습니다. 구글시트의 " + WS_GOBULBI_SHEET + " 시트를 확인해 주세요.");
       }
       return wsGobulbiReply_({

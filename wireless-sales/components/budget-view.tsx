@@ -25,7 +25,7 @@ import type { SheetSale } from "@/lib/sheet-record";
 import { isUmnpSale, postpaidCount } from "@/lib/umnp";
 import { oldWRuleSuspects, vMismatches, wonText } from "@/lib/v-split";
 import { formatCtn, todayInKorea } from "@/lib/format";
-import { applyGobulbi, checkAgainstSheetAc, isCurrentMonth } from "@/lib/gobulbi";
+import { applyGobulbi, checkAgainstSheetAc } from "@/lib/gobulbi";
 import { applyOtherBudget } from "@/lib/other-budget";
 import { spotTerm } from "@/lib/spot-term";
 import { monthDayText } from "@/lib/sale-display";
@@ -330,7 +330,6 @@ function BudgetBody({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
         <GobulbiPanel
           month={month}
           monthLabel={sheetLabel(sheet)}
-          isCurrentMonth={isCurrentMonth(month, todayInKorea())}
           load={gobulbi}
           onChanged={(message) => {
             setNotice(message);

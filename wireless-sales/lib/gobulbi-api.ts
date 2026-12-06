@@ -14,7 +14,7 @@ export type GobulbiResponse =
   | { ok: false; message: string; notDeployed?: boolean };
 
 export type GobulbiRequest =
-  | { op: "create"; month: string; id: string; content: string; amount: number; seller: string }
+  | { op: "create"; month: string; payDate?: string; id: string; content: string; amount: number; seller: string }
   | { op: "update"; id: string; before: GobulbiBefore; content: string; amount: number; seller: string }
   | { op: "delete"; id: string; before: GobulbiBefore };
 

@@ -1,4 +1,5 @@
 import type { Budget } from "@/lib/budget";
+import { previousMonth } from "@/lib/month-sheet";
 
 /*
  * 예산관리 "고불비사용" (화면·서버 공용, 비밀값 없음).
@@ -22,7 +23,7 @@ export const GOBULBI_ENDPOINT = "/api/budget/gobulbi";
 
 export interface GobulbiItem {
   id: string;
-  /** 지급일 YYYY-MM-DD (등록 시 자동, 수정 불가) */
+  /** 지급일 YYYY-MM-DD (등록 시 확정, 수정 불가) */
   payDate: string;
   content: string;
   amount: number;
@@ -168,7 +169,8 @@ export function checkAgainstSheetAc(acTotal: number, applied: BudgetWithGobulbi)
   return { acTotal, expected, ok: expected === applied.total, diff: acTotal - applied.total };
 }
 
-/** 선택한 월이 이번 달(한국 시간)인지 — 신규 등록은 이번 달만 */
-export function isCurrentMonth(month: string, today: string): boolean {
-  return month === today.slice(0, 7);
+/** 신규 등록은 이번 달과 직전 달까지 가능하다. */
+export function canRegisterGobulbi(month: string, today: string): boolean {
+  const currentMonth = today.slice(0, 7);
+  return month === currentMonth || month === previousMonth(currentMonth);
 }

@@ -26,7 +26,7 @@ const postG = (b: unknown) => jsonOf(gPOST(authed("/api/budget/gobulbi", { metho
 const postO = (b: unknown) => jsonOf(oPOST(authed("/api/budget/other", { method: "POST", body: JSON.stringify(b) })));
 
 async function seed() {
-  // 시험 시계 = 2026-10 (고불비사용 신규 등록은 이번 달만 가능)
+  // 시험 시계 = 2026-10
   const { ss, gas } = setup({ months: ["10월", "11월"] });
   const g1 = await postG({ op: "create", month: "2026-10", id: "gob-test-0001", content: "가짜 사용", amount: 30000, seller: STAFF_NAMES[0] });
   assert.equal(g1.ok, true, JSON.stringify(g1));
@@ -172,4 +172,31 @@ test("6) 저장소: 다른 달 응답·실패 응답은 저장하지 않음 (이
     globalThis.fetch = real;
   }
   clearBudgetExtras();
+});
+
+test("지난달 고불비 누락분은 실제 지급일 기준으로 한 번만 차감", async () => {
+  await seed();
+  const entry = {
+    op: "create", month: "2026-09", payDate: "2026-09-30", id: "gob-sep-0001",
+    content: "지난달 누락분", amount: 25000, seller: STAFF_NAMES[0],
+  };
+  const saved = await postG(entry);
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  assert.equal(saved.item.payDate, entry.payDate);
+  assert.match(saved.item.createdAt, /^2026-10-13/);
+  assert.equal((await postG(entry)).duplicate, true);
+  assert.equal((await postG({ ...entry, payDate: "2026-09-29" })).ok, false);
+  for (const patch of [
+    { payDate: undefined },
+    { payDate: "2026-09-31" },
+    { payDate: "2026-10-01" },
+    { month: "2026-08", payDate: "2026-08-30" },
+    { month: "2026-11", payDate: "2026-11-01" },
+  ]) {
+    assert.equal((await postG({ ...entry, id: "gob-invalid-0001", ...patch })).ok, false);
+  }
+  const sep = await extras("2026-09");
+  assert.equal(sep.gobulbi.data.total, 25000);
+  assert.equal(sep.gobulbi.data.items.length, 1);
+  assert.equal((await extras("2026-10")).gobulbi.data.total, 30000);
 });
