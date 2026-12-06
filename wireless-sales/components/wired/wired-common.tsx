@@ -112,14 +112,14 @@ export function SaleTypeCell({ sale }: { sale: WiredSale }) {
 }
 
 /** 상품별 판매 (번호·상품) — "순신규 No.3 인터넷" */
-export function UnitList({ sale, showPlan = false }: { sale: WiredSale; showPlan?: boolean }) {
+export function UnitList({ sale, showPlan = false, showSaleType = false }: { sale: WiredSale; showPlan?: boolean; showSaleType?: boolean }) {
   const units = unitsOf(sale);
   if (units.length > 0 && !units[0].line) return <ProductBadges products={sale.products} />;
   return (
     <ul className="space-y-0.5">
       {units.map((u) => (
         <li key={u.key} className="flex flex-wrap items-center gap-1 text-xs whitespace-nowrap">
-          <span className="font-semibold tabular-nums text-ink-sub">{u.line!.saleType !== sale.saleType ? `${u.line!.saleType} ` : ""}No.{u.line!.no}</span>
+          <span className="font-semibold tabular-nums text-ink-sub">{showSaleType || u.line!.saleType !== sale.saleType ? lineLabel(u.line) : `No.${u.line!.no}`}</span>
           <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] font-semibold text-ink-sub">{u.product}</span>
           {u.opened && u.target && <span className="text-[10px] font-bold text-emerald-700">✓개통</span>}
           {!u.target && <span className="text-[10px] text-ink-muted">재약정</span>}

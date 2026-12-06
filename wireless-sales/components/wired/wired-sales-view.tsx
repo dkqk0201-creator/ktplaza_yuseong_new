@@ -34,7 +34,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
     const digits = t.replace(/\D/g, "");
     return applyFilter(sales, p.filter)
       .filter((s) => !t || s.customer.includes(t) || (digits.length >= 3 && s.line.replace(/\D/g, "").includes(digits)))
-      .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt) || b.createdAt.localeCompare(a.createdAt));
+      .sort((a, b) => a.receivedAt.localeCompare(b.receivedAt) || a.createdAt.localeCompare(b.createdAt));
   }, [sales, p.filter, q]);
   const detail = openId ? sales.find((s) => s.id === openId) : undefined;
   const sum = monthSummary(rows, p.filter.saleType);
@@ -151,7 +151,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">{lineText(s.line)}</td>
                       <td className="px-3 py-2.5 whitespace-nowrap">{s.seller}</td>
-                      <td className="px-3 py-2.5"><UnitList sale={s} showPlan /></td>
+                      <td className="px-3 py-2.5"><UnitList sale={s} showPlan showSaleType /></td>
                       <td className="px-3 py-2.5 text-right whitespace-nowrap text-emerald-700">{won(b.secured)}</td>
                       <td className="px-3 py-2.5 text-right whitespace-nowrap text-rose-600">−{won(b.benefit)}</td>
                       <td className="px-3 py-2.5 text-right whitespace-nowrap font-semibold">{signedWon(b.remaining)}</td>
@@ -178,7 +178,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
                       <span className="text-base font-semibold text-ink">{s.customer}</span>
                       <span className="text-sm text-ink-sub tabular-nums">{lineText(s.line)}</span>
                     </div>
-                    <div className="mt-1.5 text-sm"><UnitList sale={s} /></div>
+                    <div className="mt-1.5 text-sm"><UnitList sale={s} showSaleType /></div>
                     <div className="mt-1.5 text-xs text-ink-sub tabular-nums">잔여 <b className="text-ink">{signedWon(b.remaining)}</b> (확보 {won(b.secured)} − 고객혜택 {won(b.benefit)})</div>
                   </button>
                 </li>
