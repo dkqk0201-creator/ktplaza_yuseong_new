@@ -190,13 +190,24 @@ export const WIRED_NAV_ITEMS: NavItem[] = [
 /** 무선관리 메뉴 = 기존 메뉴 그대로 */
 export const WIRELESS_NAV_ITEMS: NavItem[] = NAV_ITEMS;
 
+export const INCENTIVE_NAV_ITEMS: NavItem[] = [{
+  href: "/incentive",
+  label: "인센관리",
+  icon: (
+    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  ),
+}];
+
 export function isWiredPath(pathname: string): boolean {
   return pathname === "/wired" || pathname.startsWith("/wired/");
 }
 
 /** 현재 주소에 해당하는 메뉴인지 판단 (가장 길게 일치하는 메뉴만 활성) */
 export function findActiveHref(pathname: string): string | undefined {
-  return [...NAV_ITEMS, ...WIRED_NAV_ITEMS].map((item) => item.href)
+  return [...NAV_ITEMS, ...WIRED_NAV_ITEMS, ...INCENTIVE_NAV_ITEMS].map((item) => item.href)
     .filter((href) =>
       href === "/"
         ? pathname === "/"

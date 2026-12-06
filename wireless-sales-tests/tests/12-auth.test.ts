@@ -51,6 +51,8 @@ import { POST as inflowPOST } from "@/app/api/settings/inflow/route";
 import { POST as campaignPOST } from "@/app/api/settings/campaigns/route";
 type Handler = (r: Request) => Promise<Response>;
 /** 업무 API 전부 (경로, 메서드, 함수, 정상 형식의 요청 본문) */
+import { GET as incentiveGET, POST as incentivePOST } from "@/app/api/incentive/route";
+
 const ROUTES: [string, "GET" | "POST", Handler, unknown][] = [
   ["/api/sales/list?sheet=10월", "GET", listGET, undefined],
   ["/api/sales/quick", "POST", quickPOST, { items: [] }],
@@ -84,6 +86,8 @@ const ROUTES: [string, "GET" | "POST", Handler, unknown][] = [
   ["/api/wired/change", "POST", wiredChangePOST, { op: "memo", id: "w-00000000-0000", version: 1, status: "확인" }],
   ["/api/wired/history?id=w-00000000-0000", "GET", wiredHistoryGET, undefined],
   ["/api/wired/spot", "POST", wiredSpotPOST, { op: "spotCancel", batchId: "wb-000000-test" }],
+  ["/api/incentive?month=2026-10", "GET", incentiveGET, undefined],
+  ["/api/incentive", "POST", incentivePOST, {}],
   // 2026-11-30 유선 5차 판매 수정·삭제·복구
   ["/api/wired/edit", "POST", wiredEditPOST, { op: "delete", requestId: "req-test-000003", id: "w-00000000-0000", version: 1, reason: "x" }],
 ];
@@ -118,7 +122,7 @@ test("2) 모든 업무 API 파일: 내보낸 GET·POST 의 첫 동작이 require
   const walk = (d: string) => { for (const f of readdirSync(d)) { const p = path.join(d, f); if (statSync(p).isDirectory()) walk(p); else if (f === "route.ts") files.push(p); } };
   walk(path.join(WS, "app/api"));
   const business = files.filter((f) => !f.includes(`${path.sep}auth${path.sep}`));
-  assert.equal(business.length, 23);
+  assert.equal(business.length, 24);
   let handlers = 0;
   for (const f of business) {
     const src = readFileSync(f, "utf8");

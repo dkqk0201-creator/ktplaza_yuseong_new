@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
-import { WIRED_NAV_ITEMS, WIRELESS_NAV_ITEMS, findActiveHref, isWiredPath, type NavItem } from "./nav-items";
+import { INCENTIVE_NAV_ITEMS, WIRED_NAV_ITEMS, WIRELESS_NAV_ITEMS, findActiveHref, isWiredPath, type NavItem } from "./nav-items";
 import { LogoutButton } from "./logout-button";
 
 function BrandMark() {
@@ -47,7 +47,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const activeHref = findActiveHref(pathname);
   // 모바일 하단 메뉴는 지금 보고 있는 쪽(무선/유선) 메뉴만
   const wired = isWiredPath(pathname);
-  const mobileItems = wired ? WIRED_NAV_ITEMS : WIRELESS_NAV_ITEMS;
+  const incentive = activeHref === "/incentive";
+  const mobileItems = wired ? WIRED_NAV_ITEMS : incentive ? INCENTIVE_NAV_ITEMS : WIRELESS_NAV_ITEMS;
   // 로그인 화면에는 메뉴를 보이지 않는다
   if (pathname === "/login") {
     return <main className="flex-1 px-4 py-8">{children}</main>;
@@ -66,6 +67,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           <SideLinks items={WIRELESS_NAV_ITEMS} activeHref={activeHref} />
           <p className="mt-3 border-t border-line px-3 pt-3 pb-1 text-[11px] font-bold tracking-wide text-ink-muted">유선관리</p>
           <SideLinks items={WIRED_NAV_ITEMS} activeHref={activeHref} />
+          <div className="mt-3 border-t border-line pt-2">
+            <SideLinks items={INCENTIVE_NAV_ITEMS} activeHref={activeHref} />
+          </div>
         </nav>
         <div className="border-t border-line px-5 py-4 text-xs text-ink-muted">
           KT플라자 유성점
@@ -85,12 +89,15 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span className="hidden sm:inline">{APP_NAME}</span>
           </span>
           {/* 무선 / 유선 전환 */}
-          <span className="ml-auto flex shrink-0 rounded-lg border border-line p-0.5 text-xs font-bold" role="group" aria-label="무선·유선 전환">
-            <Link href="/" aria-current={!wired ? "true" : undefined} className={`rounded-md px-1.5 py-1 ${!wired ? "bg-brand text-white" : "text-ink-sub"}`}>
+          <span className="ml-auto flex shrink-0 rounded-lg border border-line p-0.5 text-xs font-bold" role="group" aria-label="관리 메뉴 전환">
+            <Link href="/" aria-current={!wired && !incentive ? "true" : undefined} className={`rounded-md px-1.5 py-1 ${!wired && !incentive ? "bg-brand text-white" : "text-ink-sub"}`}>
               무선
             </Link>
             <Link href="/wired/quick" aria-current={wired ? "true" : undefined} className={`rounded-md px-1.5 py-1 ${wired ? "bg-brand text-white" : "text-ink-sub"}`}>
               유선
+            </Link>
+            <Link href="/incentive" aria-current={incentive ? "true" : undefined} className={`rounded-md px-1.5 py-1 ${incentive ? "bg-brand text-white" : "text-ink-sub"}`}>
+              인센
             </Link>
           </span>
           <span className="shrink-0">

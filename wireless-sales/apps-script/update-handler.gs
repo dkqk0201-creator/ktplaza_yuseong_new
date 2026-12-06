@@ -80,6 +80,9 @@ function wsHandleSaleUpdate_(e) {
   if (body && body.action === "gobulbi" && typeof wsHandleGobulbi_ === "function") {
     return wsHandleGobulbi_(body);
   }
+  if (body && body.action === "incentive" && typeof wsHandleIncentive_ === "function") {
+    return wsHandleIncentive_(body);
+  }
   // 스팟예산 일괄등록(spot-bulk.gs) — O열 값·메모만, 이력은 별도 시트
   if (body && body.action === "spot-bulk" && typeof wsHandleSpotBulk_ === "function") {
     return wsHandleSpotBulk_(body);
