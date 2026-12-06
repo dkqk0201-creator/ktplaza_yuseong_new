@@ -86,7 +86,7 @@ export function makeGas(ss: FakeSpreadsheet, opts: GasOptions = {}) {
     console: { log: (...a: unknown[]) => logs.push(a.join(" ")), error: (...a: unknown[]) => logs.push(a.join(" ")), warn: (...a: unknown[]) => logs.push(a.join(" ")) },
     Logger: { log: (...a: unknown[]) => logs.push(a.join(" ")) },
     ContentService: { MimeType: { JSON: "json" }, createTextOutput: (t: string) => ({ setMimeType: () => ({ text: t }) }) },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props.get(k) ?? null, setProperty: (k: string, v: string) => props.set(k, v), deleteProperty: (k: string) => props.delete(k) }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperties: () => Object.fromEntries(props), getProperty: (k: string) => props.get(k) ?? null, setProperty: (k: string, v: string) => props.set(k, v), deleteProperty: (k: string) => props.delete(k) }) },
     SpreadsheetApp: entry === "test-entry"
       ? { getActiveSpreadsheet: () => (opts.bound ? ss : null), openById, flush: () => {}, CopyPasteType: { PASTE_FORMAT: "PASTE_FORMAT" } }
       : { getActiveSpreadsheet: () => ss, openById: () => ss, flush: () => {}, CopyPasteType: { PASTE_FORMAT: "PASTE_FORMAT" } },
