@@ -52,14 +52,22 @@ test("후불·번이 가산·UMNP·더블스초·신동 및 개통된 유선 순
 test("월 설정 저장·이월과 동시 수정 보호, 무선장표 변경 없음", async () => {
   const { gas, ss } = setup({ files: [...DEFAULT_FILES, "incentive"] });
   const before = JSON.stringify(ss.month().rows);
-  const post = (revision: string | null) => POST(authed("/api/incentive", {
+  const post = (revision: string | null, nextSettings = settings) => POST(authed("/api/incentive", {
     method: "POST",
-    body: JSON.stringify({ month: "2026-10", revision, settings }),
+    body: JSON.stringify({ month: "2026-10", revision, settings: nextSettings }),
   })).then((r) => r.json());
   const saved = await post(null);
   assert.equal(saved.ok, true, saved.message);
   assert.deepEqual(saved.settings, settings);
   assert.equal((await post(null)).ok, false);
+  const revised = { ...settings, budgets: { ...settings.budgets, wired: 500 } };
+  const updated = await post(saved.revision, revised);
+  assert.equal(updated.ok, true, updated.message);
+  assert.notEqual(updated.revision, saved.revision);
+  assert.deepEqual(updated.settings, revised);
+  assert.equal((await post(saved.revision)).ok, false);
+  const current = gas.doPost({ action: "incentive", op: "get", month: "2026-10" });
+  assert.deepEqual(current.current.settings, revised);
   const next = gas.doPost({ action: "incentive", op: "get", month: "2026-11" });
   assert.equal(next.ok, true);
   assert.equal(next.current, null);
