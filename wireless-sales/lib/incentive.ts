@@ -128,7 +128,7 @@ export function incentiveCounts(month: string, wireless: SheetSale[], wired: Wir
 export function incentivePayouts(rows: IncentiveRow[], input: IncentiveSettings) {
   const settings = parseIncentiveSettings(input);
   if (!settings) {
-    return { scores: rows.map(() => 0), payouts: INCENTIVE_BUDGETS.map(() => null) };
+    return { scores: rows.map(() => 0), staffScore: 0, payouts: INCENTIVE_BUDGETS.map(() => null) };
   }
   const scores = rows.map((row) => INCENTIVE_METRICS.reduce(
     (sum, [key]) => sum + row.counts[key] * (settings.points[key] ?? 0), 0));
@@ -161,5 +161,5 @@ export function incentivePayouts(rows: IncentiveRow[], input: IncentiveSettings)
     for (const { index } of shares.slice(0, remaining)) amounts[index] += 1;
     return { amounts, unallocated: 0 };
   });
-  return { scores, payouts };
+  return { scores, staffScore, payouts };
 }

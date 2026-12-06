@@ -47,6 +47,7 @@ test("후불·번이 가산·UMNP·더블스초·신동 및 개통된 유선 순
   assert.equal(rows[j].counts.shindong, 1);
   const result = incentivePayouts(rows, settings);
   assert.equal(result.scores[i], 300);
+  assert.equal(result.staffScore, 800, "점장 1P는 배분 합계에서 제외");
   assert.equal(rows[j].counts.doubleScho, 0);
   assert.equal(result.scores[j], 500);
   assert.deepEqual(result.payouts.map((p) => p!.amounts[0]), [200, 21, 20]);
