@@ -17,6 +17,16 @@ type LoadedMonth = {
 };
 const field = "mt-1 block w-full rounded-lg border border-line bg-white px-3 py-2 tabular-nums";
 
+function sumEntered(amounts: (number | null)[]): number | null {
+  return amounts.some((amount) => amount !== null)
+    ? amounts.reduce<number>((sum, amount) => sum + (amount ?? 0), 0)
+    : null;
+}
+
+function payoutText(amount: number | null): string {
+  return amount === null ? "—" : `${formatNumber(amount)}원`;
+}
+
 export function IncentiveView({ currentMonth }: { currentMonth: string }) {
   const [month, setMonth] = useState(currentMonth);
   const months = [currentMonth];
@@ -38,6 +48,7 @@ function IncentiveMonth({ month }: { month: string }) {
   const [data, setData] = useState<LoadedMonth | null>(null);
   const [settings, setSettings] = useState<IncentiveSettings | null>(null);
   const [message, setMessage] = useState("");
+  const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [reload, setReload] = useState(0);
 
@@ -61,6 +72,7 @@ function IncentiveMonth({ month }: { month: string }) {
   }, [month, reload]);
 
   function refresh() {
+    setEditing(false);
     setMessage("");
     setData(null);
     setSettings(null);
@@ -75,10 +87,14 @@ function IncentiveMonth({ month }: { month: string }) {
 
   const { scores, payouts } = incentivePayouts(data.rows, settings);
   const incomplete = data.unmatched > 0 || data.invalidWired > 0;
+  const canEdit = data.revision === null || editing;
+  const budgetTotals = payouts.map((payout) =>
+    incomplete || !payout ? null : payout.amounts.reduce((sum, amount) => sum + amount, 0),
+  );
   const changed = JSON.stringify(data.settings) !== JSON.stringify(settings);
 
   async function save() {
-    if (!data || !settings || saving) return;
+    if (!data || !settings || !canEdit || saving || (!changed && data.revision !== null)) return;
     setSaving(true);
     setMessage("");
     try {
@@ -91,6 +107,7 @@ function IncentiveMonth({ month }: { month: string }) {
       if (!response.ok || !result.ok) throw new Error(result.message || "저장하지 못했습니다.");
       setData({ ...data, revision: result.revision, settings: result.settings });
       setSettings(result.settings);
+      setEditing(false);
       setMessage(`${month} 포인트와 예산을 저장했습니다.`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "저장에 실패했습니다.");
@@ -108,6 +125,7 @@ function IncentiveMonth({ month }: { month: string }) {
             <label key={key} className="text-sm">
               {label} (원)
               <input className={field} type="number" min="0" max="1000000000" step="1"
+                readOnly={!canEdit}
                 value={settings.budgets[key] ?? ""}
                 onChange={(e) => {
                   const value = e.target.value === "" ? null : e.target.valueAsNumber;
@@ -122,6 +140,7 @@ function IncentiveMonth({ month }: { month: string }) {
             <label key={key} className="text-sm">
               {label} (P)
               <input className={field} type="number" min="0" max="1000" step="0.01"
+                readOnly={!canEdit}
                 value={settings.points[key] === null ? "" : settings.points[key] / 100}
                 onChange={(e) => {
                   const value = e.target.value === "" ? null : Math.round(e.target.valueAsNumber * 100);
@@ -132,9 +151,25 @@ function IncentiveMonth({ month }: { month: string }) {
         </fieldset>
         <p className="text-xs text-ink-sub">포인트를 모두 입력하면 지급액이 계산됩니다. 적용하지 않는 항목은 0을 입력하세요. 새 월에는 이전에 저장한 포인트를 불러옵니다.</p>
         <div className="flex flex-wrap items-center gap-3">
-          <button type="submit" disabled={saving || (!changed && data.revision !== null)} className="rounded-lg bg-brand px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
-            {saving ? "저장 중…" : "월 설정 저장"}
-          </button>
+          {canEdit ? (
+            <>
+              <button type="submit" disabled={saving || (!changed && data.revision !== null)} className="rounded-lg bg-brand px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+                {saving ? "저장 중…" : "월 설정 저장"}
+              </button>
+              {editing && (
+                <button type="button" disabled={saving} onClick={() => {
+                  setSettings(data.settings);
+                  setEditing(false);
+                  setMessage("");
+                }} className="rounded-lg border border-line px-4 py-2 text-sm">수정 취소</button>
+              )}
+            </>
+          ) : (
+            <button type="button" onClick={() => {
+              setEditing(true);
+              setMessage("");
+            }} className="rounded-lg bg-brand px-4 py-2 text-sm font-bold text-white">월 설정 수정</button>
+          )}
           <button type="button" disabled={saving} onClick={() => {
             if (!changed || window.confirm("저장하지 않은 입력을 버리고 다시 조회할까요?")) refresh();
           }} className="rounded-lg border border-line px-4 py-2 text-sm">실적 다시 조회</button>
@@ -147,7 +182,12 @@ function IncentiveMonth({ month }: { month: string }) {
       </p>}
       <div className="overflow-x-auto rounded-xl border border-line bg-white">
         <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
-          <caption className="p-4 text-left font-bold">직원별 실적 및 지급 예상액</caption>
+          <caption className="p-4 text-left font-bold">
+            직원별 실적 및 지급 예상액
+            {!incomplete && budgetTotals.some((amount) => amount !== null) && INCENTIVE_BUDGETS.some(([key]) => settings.budgets[key] === null) && (
+              <span className="mt-1 block text-xs font-normal text-ink-sub">지급 합계에는 입력한 예산만 포함됩니다.</span>
+            )}
+          </caption>
           <thead className="bg-zinc-50">
             <tr>
               <th scope="col" className="p-3 text-left">직원</th>
@@ -160,27 +200,36 @@ function IncentiveMonth({ month }: { month: string }) {
           <tbody>
             {data.rows.map((row, index) => {
               const amounts = payouts.map((payout) => incomplete ? null : payout?.amounts[index] ?? null);
-              const total = amounts.every((amount) => amount !== null) ? amounts.reduce((sum, amount) => sum + amount, 0) : null;
+              const total = sumEntered(amounts);
               return (
                 <tr key={row.id} className="border-t border-line">
                   <th scope="row" className="p-3 text-left">{row.name}{row.manager ? " (점장 20%)" : ""}</th>
                   {INCENTIVE_METRICS.map(([key]) => <td key={key} className="p-3">{formatNumber(row.counts[key])}</td>)}
                   <td className="p-3">{scores[index] / 100}</td>
-                  {amounts.map((amount, i) => <td key={INCENTIVE_BUDGETS[i][0]} className="p-3">{amount === null ? "—" : `${formatNumber(amount)}원`}</td>)}
-                  <td className="p-3 font-semibold">{total === null ? "—" : `${formatNumber(total)}원`}</td>
+                  {amounts.map((amount, i) => <td key={INCENTIVE_BUDGETS[i][0]} className="p-3">{payoutText(amount)}</td>)}
+                  <td className="p-3 font-semibold">{payoutText(total)}</td>
                 </tr>
               );
             })}
           </tbody>
-          {!incomplete && payouts.some((payout) => payout && payout.unallocated > 0) && (
-            <tfoot className="border-t border-line bg-zinc-50">
+          <tfoot className="border-t border-line bg-zinc-50">
+            {!incomplete && payouts.some((payout) => payout && payout.unallocated > 0) && (
               <tr>
                 <th scope="row" colSpan={10} className="p-3 text-left">직원 포인트 0점으로 미배분</th>
-                {payouts.map((payout, i) => <td key={INCENTIVE_BUDGETS[i][0]} className="p-3">{payout ? `${formatNumber(payout.unallocated)}원` : "—"}</td>)}
+                {payouts.map((payout, i) => <td key={INCENTIVE_BUDGETS[i][0]} className="p-3">{payoutText(payout?.unallocated ?? null)}</td>)}
                 <td />
               </tr>
-            </tfoot>
-          )}
+            )}
+            <tr className="border-t border-line font-bold">
+              <th scope="row" className="p-3 text-left">전체 합계</th>
+              {INCENTIVE_METRICS.map(([key]) => (
+                <td key={key} className="p-3">{formatNumber(data.rows.reduce((sum, row) => sum + row.counts[key], 0))}</td>
+              ))}
+              <td className="p-3">{formatNumber(scores.reduce((sum, score) => sum + score, 0) / 100)}</td>
+              {budgetTotals.map((amount, i) => <td key={INCENTIVE_BUDGETS[i][0]} className="p-3">{payoutText(amount)}</td>)}
+              <td className="p-3">{payoutText(sumEntered(budgetTotals))}</td>
+            </tr>
+          </tfoot>
         </table>
       </div>
     </>
