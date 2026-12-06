@@ -81,6 +81,12 @@ export function unitsOf(s: WiredSale): WiredUnit[] {
   return s.products.map((p, i) => ({ key: `${s.id}#${i}`, sale: s, line: null, product: p, plan: "", opened: s.opened, target: true }));
 }
 
+/** 기존 완료 시각은 확인 버튼을 누른 시각이었다. 예정일이 실제 개통일의 기본값이다. */
+export function unitActivationDate(unit: WiredUnit): string {
+  const recorded = unit.line ? unit.line.openedAt : unit.sale.openedAt;
+  return /^\d{4}-\d{2}-\d{2}$/.test(recorded) ? recorded : unit.sale.scheduledAt;
+}
+
 /** 상품 1개의 판매구분 (상품 행의 판매구분 — 4차부터 GTT 는 약정갱신 보고여도 순신규). 이전 등록은 접수의 판매구분 */
 export function unitSaleType(u: WiredUnit): SaleType | "" {
   return u.line ? u.line.saleType : u.sale.saleType;

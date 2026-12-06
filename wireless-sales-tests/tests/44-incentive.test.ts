@@ -21,11 +21,11 @@ test("후불·번이 가산·UMNP·더블스초·신동 및 개통된 유선 순
     staff, category, plan, dongpan, secondPerformance, jeca: "", activatedAt: "2026-10-13",
   }) as SheetSale;
   const wired = {
-    seller: second.name,
+    seller: second.name, scheduledAt: "2026-10-15",
     lines: [
-      { id: "a", product: "인터넷", saleType: "순신규", opened: true, openedAt: "2026-10-13 12:00:00" },
+      { id: "a", product: "인터넷", saleType: "순신규", opened: true, openedAt: "2026-11-01 12:00:00" },
       { id: "b", product: "TV", saleType: "순신규", opened: false, openedAt: "" },
-      { id: "c", product: "TV", saleType: "순신규", opened: true, openedAt: "2026-09-30 12:00:00" },
+      { id: "c", product: "TV", saleType: "순신규", opened: true, openedAt: "2026-09-30" },
       { id: "d", product: "TV", saleType: "약정갱신", opened: true, openedAt: "2026-10-13 12:00:00" },
       { id: "e", product: "GTT", saleType: "순신규", opened: true, openedAt: "2026-10-13 12:00:00" },
     ],
