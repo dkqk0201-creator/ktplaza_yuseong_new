@@ -12,13 +12,13 @@ const manager = STAFF[0];
 const first = STAFF[2];
 const second = STAFF[3];
 const settings = {
-  points: { ...DEFAULT_POINTS, doubleScho: 100, newWired: 100, second: 0, dongpan: 100, shindong: 100, card: 0 },
+  points: DEFAULT_POINTS,
   budgets: { wireless: 1001, cash: 105, wired: 100 },
 };
 
 test("후불·번이 가산·UMNP·더블스초·신동 및 개통된 유선 순신규를 직원별로 합산", () => {
-  const sale = (staff: string, category: string, plan = "", dongpan = "") => ({
-    staff, category, plan, dongpan, secondPerformance: "", jeca: "", activatedAt: "2026-10-13",
+  const sale = (staff: string, category: string, plan = "", dongpan = "", secondPerformance = "") => ({
+    staff, category, plan, dongpan, secondPerformance, jeca: "", activatedAt: "2026-10-13",
   }) as SheetSale;
   const wired = {
     seller: second.name,
@@ -31,19 +31,20 @@ test("후불·번이 가산·UMNP·더블스초·신동 및 개통된 유선 순
     ],
   } as WiredSale;
   const { rows, unmatched } = incentiveCounts("2026-10", [
-    sale(first.name, "번호이동", "더블스초", "신동"),
+    sale(first.name, "번호이동", "더블 유튜브 넷플 스초", "신동", "O"),
     sale(first.name, "UMNP", "더블스초"),
-    sale(second.name, "기기변경"),
+    sale(second.name, "기기변경", "유튜브스초"),
     sale(manager.name, "기기변경"),
   ], [wired]);
   const i = rows.findIndex((row) => row.id === first.id);
   const j = rows.findIndex((row) => row.id === second.id);
   assert.equal(unmatched, 0);
-  assert.deepEqual(rows[i].counts, { postpaid: 1, portIn: 2, doubleScho: 1, second: 0, newWired: 0, dongpan: 1, shindong: 1, card: 0 });
-  assert.equal(rows[j].counts.newWired, 1);
+  assert.deepEqual(rows[i].counts, { postpaid: 1, portIn: 2, doubleScho: 1, second: 1, newWired: 0, dongpan: 1, shindong: 1, card: 0 });
+  assert.equal(rows[j].counts.newWired, 2);
   const result = incentivePayouts(rows, settings);
   assert.equal(result.scores[i], 500);
-  assert.equal(result.scores[j], 200);
+  assert.equal(rows[j].counts.doubleScho, 0);
+  assert.equal(result.scores[j], 300);
   assert.deepEqual(result.payouts.map((p) => p!.amounts[0]), [200, 21, 20]);
   assert.deepEqual(result.payouts.map((p) => p!.amounts.reduce((a, b) => a + b, 0)), [1001, 105, 100]);
 });

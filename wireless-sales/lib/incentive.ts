@@ -21,7 +21,7 @@ export type IncentiveSettings = { points: IncentivePoints; budgets: IncentiveBud
 export type IncentiveRow = { id: string; name: string; manager: boolean; counts: Record<Metric, number> };
 
 export const DEFAULT_POINTS: IncentivePoints = {
-  postpaid: 100, portIn: 50, doubleScho: null, second: null, newWired: null, dongpan: null, shindong: null, card: null,
+  postpaid: 100, portIn: 50, doubleScho: 50, second: 50, newWired: 100, dongpan: 100, shindong: 100, card: 100,
 };
 export const EMPTY_BUDGETS: IncentiveBudgets = { wireless: null, cash: null, wired: null };
 
@@ -64,7 +64,7 @@ export function incentiveCounts(month: string, wireless: SheetSale[], wired: Wir
     if (!counts) continue;
     counts.postpaid += Number(metrics.postpaid);
     counts.portIn += Number(metrics.portIn || metrics.umnp);
-    counts.doubleScho += Number(metrics.postpaid && sale.plan.replace(/\s/g, "") === "더블스초");
+    counts.doubleScho += Number(metrics.postpaid && sale.plan.includes("더블") && sale.plan.includes("스초"));
     counts.second += Number(metrics.second);
     counts.dongpan += Number(!!metrics.dongpan);
     counts.shindong += Number(metrics.dongpan === "신동");
@@ -75,7 +75,7 @@ export function incentiveCounts(month: string, wireless: SheetSale[], wired: Wir
     for (const unit of unitsOf(sale)) {
       const openedAt = unit.line ? unit.line.openedAt : sale.openedAt;
       if (!unit.opened || openedAt.slice(0, 7) !== month ||
-          unitSaleType(unit) !== "순신규" || unit.product === "GTT") continue;
+          unitSaleType(unit) !== "순신규") continue;
       const counts = countsFor(sale.seller);
       if (counts) counts.newWired += 1;
     }
