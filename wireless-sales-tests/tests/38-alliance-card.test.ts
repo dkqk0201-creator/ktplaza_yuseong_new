@@ -110,6 +110,9 @@ test("제카 칸에 입력한 카드사명을 저장하면 카드실적과 인�
   assert.deepEqual(repair.filter(({ key }) => ["jeca", "cardType", "cardChecked"].includes(key))
     .map(({ key, after }) => [key, after]), [["jeca", "O"], ["cardType", "현대"], ["cardChecked", ""]]);
   const before = incentiveCounts("2026-10", sales, []).rows.find((row) => row.name === sale.staff)!;
+  const legacyRows = sales.map((item) => item.row === sale.row ? legacy : item);
+  const legacyCount = incentiveCounts("2026-10", legacyRows, []).rows.find((item) => item.name === sale.staff)!;
+  assert.equal(legacyCount.counts.card, before.counts.card + 1);
   const saved = await edit(sale, { jeca: "현대" });
   assert.equal(saved.ok, true, saved.message);
   const updated = await list();

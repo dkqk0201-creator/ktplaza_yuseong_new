@@ -1,3 +1,4 @@
+import { isCardName } from "@/lib/sale-edit";
 import { STAFF, staffIdForName } from "@/lib/data/staff-list";
 import { saleMetrics } from "@/lib/product-metrics";
 import type { SheetSale } from "@/lib/sheet-record";
@@ -101,7 +102,9 @@ export function incentiveCounts(month: string, wireless: SheetSale[], wired: Wir
     counts.second += Number(metrics.second);
     counts.dongpan += Number(!!metrics.dongpan);
     counts.shindong += Number(metrics.dongpan === "신동");
-    counts.card += Number(metrics.card);
+    // 예전 판매 수정에서는 카드사명을 제카 칸에 저장하고 카드 종류를 X로 남겼다.
+    const legacyCard = isCardName(sale.jeca) && !isCardName(sale.cardType);
+    counts.card += Number(metrics.card || legacyCard);
   }
 
   for (const sale of wired) {

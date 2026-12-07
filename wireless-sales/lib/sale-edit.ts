@@ -117,7 +117,7 @@ export interface SaleChange {
 }
 
 /** 카드사명이 아닌 값 (X·빈칸·"-") */
-function isCardName(value: string): boolean {
+export function isCardName(value: string): boolean {
   const v = value.trim().toUpperCase();
   return v !== "" && v !== "X" && v !== "O" && v !== "-";
 }
