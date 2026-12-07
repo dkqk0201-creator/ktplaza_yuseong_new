@@ -244,15 +244,17 @@ function IncentiveMonth({ month }: { month: string }) {
                         <td className="p-3">{payoutText(amount)}</td>
                         {key === "wireless" && (
                           <td className="p-3">
-                            <div className="ml-auto grid w-28 gap-1">
+                            <div style={{ width: 140, marginInlineStart: "auto" }}>
                               <input form="incentive-settings" type="number" min="0" max={settings.wirelessExcluded} step="1"
                                 aria-label={`${row.name} 추가금액`} readOnly={!canEdit || saving}
-                                className="min-w-0 w-full rounded border border-line px-2 py-1 text-right"
+                                className="rounded border border-line px-2 py-1 text-right"
+                                style={{ display: "block", boxSizing: "border-box", width: "100%" }}
                                 value={addition.amount || ""} placeholder="0"
                                 onChange={(e) => setAddition({ ...addition, amount: e.target.value === "" ? 0 : e.target.valueAsNumber })} />
                               <input form="incentive-settings" aria-label={`${row.name} 정책명`} maxLength={100}
                                 readOnly={!canEdit || saving} placeholder="정책명"
-                                className="min-w-0 w-full rounded border border-line px-2 py-1 text-xs"
+                                className="rounded border border-line px-2 py-1 text-xs"
+                                style={{ display: "block", boxSizing: "border-box", width: "100%", marginTop: 4 }}
                                 value={addition.policy}
                                 onChange={(e) => setAddition({ ...addition, policy: e.target.value })} />
                             </div>
