@@ -1,0 +1,83 @@
+.results {
+  container-type: inline-size;
+}
+
+.table {
+  table-layout: fixed;
+}
+
+.staffColumn {
+  width: 10%;
+}
+
+.metricColumn {
+  width: 4.5%;
+}
+
+.pointsColumn {
+  width: 7%;
+}
+
+.table th,
+.table td {
+  padding: 0.55rem 0.4rem;
+  overflow-wrap: anywhere;
+}
+
+.addition {
+  width: 7.5rem;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+
+@container (max-width: 65rem) {
+  .table,
+  .table caption,
+  .table tbody,
+  .table tfoot {
+    display: block;
+  }
+
+  .table colgroup {
+    display: none;
+  }
+
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .table tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+    text-align: left;
+    padding-inline: 0.5rem;
+  }
+
+  .table th[scope="row"],
+  .table td:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .table td:last-child {
+    text-align: right;
+  }
+
+  .table td:empty {
+    display: none;
+  }
+
+  .table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+
+  .addition {
+    margin-inline-start: 0;
+  }
+}

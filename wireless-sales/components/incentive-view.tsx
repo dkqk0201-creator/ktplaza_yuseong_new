@@ -1,5 +1,6 @@
 "use client";
 
+import styles from "./incentive-view.module.css";
 import { Fragment, useEffect, useState } from "react";
 import { formatNumber } from "@/lib/format";
 import { previousMonth } from "@/lib/month-sheet";
@@ -198,26 +199,32 @@ function IncentiveMonth({ month }: { month: string }) {
       {incomplete && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm">
         직원명 미확인 {data.unmatched}건, 읽을 수 없는 유선 내역 {data.invalidWired}건이 있습니다. 원본을 확인한 뒤 실적을 다시 조회하세요.
       </p>}
-      <div className="overflow-x-auto rounded-xl border border-line bg-white">
-        <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
+      <div className={`${styles.results} rounded-xl border border-line bg-white`}>
+        <table className={`${styles.table} w-full text-right text-sm tabular-nums`}>
           <caption className="p-4 text-left font-bold">
             직원별 실적 및 지급 예상액
             {!incomplete && budgetTotals.some((amount) => amount !== null) && INCENTIVE_BUDGETS.some(([key]) => settings.budgets[key] === null) && (
               <span className="mt-1 block text-xs font-normal text-ink-sub">지급 합계에는 입력한 예산에서 배분한 금액과 추가금액이 포함됩니다.</span>
             )}
           </caption>
+          <colgroup>
+            <col className={styles.staffColumn} />
+            <col span={INCENTIVE_METRICS.length} className={styles.metricColumn} />
+            <col className={styles.pointsColumn} />
+            <col span={INCENTIVE_BUDGETS.length + 2} />
+          </colgroup>
           <thead className="bg-zinc-50">
             <tr>
-              <th scope="col" className="p-3 text-left">직원</th>
-              {INCENTIVE_METRICS.map(([key, label]) => <th scope="col" key={key} className="p-3">{label}</th>)}
-              <th scope="col" className="p-3">배분 포인트</th>
+              <th scope="col" className="text-left">직원</th>
+              {INCENTIVE_METRICS.map(([key, label]) => <th scope="col" key={key}>{label}</th>)}
+              <th scope="col">배분 포인트</th>
               {INCENTIVE_BUDGETS.map(([key, label]) => (
                 <Fragment key={key}>
-                  <th scope="col" className="p-3">{label}</th>
-                  {key === "wireless" && <th scope="col" className="p-3">추가금액</th>}
+                  <th scope="col">{label}</th>
+                  {key === "wireless" && <th scope="col">추가금액</th>}
                 </Fragment>
               ))}
-              <th scope="col" className="p-3">지급 합계</th>
+              <th scope="col">지급 합계</th>
             </tr>
           </thead>
           <tbody>
@@ -234,25 +241,27 @@ function IncentiveMonth({ month }: { month: string }) {
               }
               return (
                 <tr key={row.id} className="border-t border-line">
-                  <th scope="row" className="p-3 text-left">{row.name}{row.manager ? ` (점장 ${rate}%)` : ""}</th>
-                  {INCENTIVE_METRICS.map(([key]) => <td key={key} className="p-3">{formatNumber(row.counts[key])}</td>)}
-                  <td className="p-3">{row.manager ? "—" : formatNumber(scores[index] / 100)}</td>
+                  <th scope="row" className="text-left">{row.name}{row.manager ? ` (점장 ${rate}%)` : ""}</th>
+                  {INCENTIVE_METRICS.map(([key, label]) => <td key={key} data-label={label}>{formatNumber(row.counts[key])}</td>)}
+                  <td data-label="배분 포인트">{row.manager ? "—" : formatNumber(scores[index] / 100)}</td>
                   {amounts.map((amount, i) => {
                     const key = INCENTIVE_BUDGETS[i][0];
                     return (
                       <Fragment key={key}>
-                        <td className="p-3">{payoutText(amount)}</td>
+                        <td data-label={INCENTIVE_BUDGETS[i][1]}>{payoutText(amount)}</td>
                         {key === "wireless" && (
-                          <td className="p-3">
-                            <div className="ml-auto grid w-28 gap-1">
+                          <td data-label="추가금액">
+                            <div className={styles.addition}>
                               <input form="incentive-settings" type="number" min="0" max={settings.wirelessExcluded} step="1"
                                 aria-label={`${row.name} 추가금액`} readOnly={!canEdit || saving}
-                                className="min-w-0 w-full rounded border border-line px-2 py-1 text-right"
+                                className="rounded border border-line px-2 py-1 text-right"
+                                style={{ display: "block", boxSizing: "border-box", width: "100%" }}
                                 value={addition.amount || ""} placeholder="0"
                                 onChange={(e) => setAddition({ ...addition, amount: e.target.value === "" ? 0 : e.target.valueAsNumber })} />
                               <input form="incentive-settings" aria-label={`${row.name} 정책명`} maxLength={100}
                                 readOnly={!canEdit || saving} placeholder="정책명"
-                                className="min-w-0 w-full rounded border border-line px-2 py-1 text-xs"
+                                className="rounded border border-line px-2 py-1 text-xs"
+                                style={{ display: "block", boxSizing: "border-box", width: "100%", marginTop: 4 }}
                                 value={addition.policy}
                                 onChange={(e) => setAddition({ ...addition, policy: e.target.value })} />
                             </div>
@@ -261,7 +270,7 @@ function IncentiveMonth({ month }: { month: string }) {
                       </Fragment>
                     );
                   })}
-                  <td className="p-3 font-semibold">{payoutText(total)}</td>
+                  <td className="font-semibold" data-label="지급 합계">{payoutText(total)}</td>
                 </tr>
               );
             })}
@@ -269,10 +278,10 @@ function IncentiveMonth({ month }: { month: string }) {
           <tfoot className="border-t border-line bg-zinc-50">
             {!incomplete && payouts.some((payout) => payout && payout.unallocated > 0) && (
               <tr>
-                <th scope="row" colSpan={10} className="p-3 text-left">직원 포인트 0점으로 미배분</th>
+                <th scope="row" colSpan={10} className="text-left">직원 포인트 0점으로 미배분</th>
                 {payouts.map((payout, i) => (
                   <Fragment key={INCENTIVE_BUDGETS[i][0]}>
-                    <td className="p-3">{payoutText(payout?.unallocated ?? null)}</td>
+                    <td data-label={INCENTIVE_BUDGETS[i][1]}>{payoutText(payout?.unallocated ?? null)}</td>
                     {INCENTIVE_BUDGETS[i][0] === "wireless" && <td />}
                   </Fragment>
                 ))}
@@ -280,18 +289,18 @@ function IncentiveMonth({ month }: { month: string }) {
               </tr>
             )}
             <tr className="border-t border-line font-bold">
-              <th scope="row" className="p-3 text-left">전체 합계</th>
-              {INCENTIVE_METRICS.map(([key]) => (
-                <td key={key} className="p-3">{formatNumber(data.rows.reduce((sum, row) => sum + row.counts[key], 0))}</td>
+              <th scope="row" className="text-left">전체 합계</th>
+              {INCENTIVE_METRICS.map(([key, label]) => (
+                <td key={key} data-label={label}>{formatNumber(data.rows.reduce((sum, row) => sum + row.counts[key], 0))}</td>
               ))}
-              <td className="p-3">{formatNumber(staffScore / 100)}</td>
+              <td data-label="배분 포인트">{formatNumber(staffScore / 100)}</td>
               {budgetTotals.map((amount, i) => (
                 <Fragment key={INCENTIVE_BUDGETS[i][0]}>
-                  <td className="p-3">{payoutText(amount)}</td>
-                  {INCENTIVE_BUDGETS[i][0] === "wireless" && <td className="p-3">{payoutText(incomplete || exclusionError ? null : additionTotal || null)}</td>}
+                  <td data-label={INCENTIVE_BUDGETS[i][1]}>{payoutText(amount)}</td>
+                  {INCENTIVE_BUDGETS[i][0] === "wireless" && <td data-label="추가금액">{payoutText(incomplete || exclusionError ? null : additionTotal || null)}</td>}
                 </Fragment>
               ))}
-              <td className="p-3">{payoutText(incomplete || exclusionError ? null : sumEntered([...budgetTotals, additionTotal || null]))}</td>
+              <td data-label="지급 합계">{payoutText(incomplete || exclusionError ? null : sumEntered([...budgetTotals, additionTotal || null]))}</td>
             </tr>
           </tfoot>
         </table>
