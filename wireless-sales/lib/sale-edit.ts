@@ -119,24 +119,34 @@ export interface SaleChange {
 /** 카드사명이 아닌 값 (X·빈칸·"-") */
 function isCardName(value: string): boolean {
   const v = value.trim().toUpperCase();
-  return v !== "" && v !== "X" && v !== "-";
+  return v !== "" && v !== "X" && v !== "O" && v !== "-";
 }
 
 /**
- * 제휴카드 규칙: 카드 종류(AF)를 카드사명으로 새로 입력하거나 바꾸면
- *   AE 제카 = "O", AF = 입력한 카드사명, AG 카드실적 검수(등록) = 빈칸 (다시 검수받도록)
- * 카드 종류를 바꾸지 않은 수정에서는 AE/AF/AG 를 건드리지 않는다.
+ * 카드사명을 제카(AE) 또는 카드 종류(AF)에 입력하면
+ * AE = O, AF = 카드사명, AG = 빈칸(검수 대기)으로 저장한다.
  */
-function applyCardRule(sale: SheetSale, changes: SaleChange[]): SaleChange[] {
+function applyCardRule(
+  sale: SheetSale,
+  changes: SaleChange[],
+  jecaInput: string | undefined,
+): SaleChange[] {
   const card = changes.find((c) => c.key === "cardType");
-  if (!card || !isCardName(card.after)) return changes;
+  const jeca = jecaInput?.trim() ?? "";
+  const cardName = card && isCardName(card.after) ? card.after : jeca;
+  if (!isCardName(cardName)) return changes;
+
   const rest = changes.filter(
-    (c) => c.key !== "jeca" && c.key !== "cardChecked",
+    (c) => c.key !== "jeca" && c.key !== "cardType" && c.key !== "cardChecked",
   );
   const auto: SaleChange[] = [];
   const jecaBefore = editText(sale, "jeca");
   if (jecaBefore.trim() !== "O") {
     auto.push({ key: "jeca", before: jecaBefore, after: "O", auto: true });
+  }
+  const cardBefore = editText(sale, "cardType");
+  if (cardBefore.trim() !== cardName) {
+    auto.push({ key: "cardType", before: cardBefore, after: cardName, auto: !card });
   }
   const checkedBefore = editText(sale, "cardChecked");
   if (checkedBefore.trim() !== "") {
@@ -169,7 +179,7 @@ export function diffSale(
     }
     changes.push({ key, before, after });
   }
-  return applyRowFormulaRule(sale, applyCardRule(sale, changes));
+  return applyRowFormulaRule(sale, applyCardRule(sale, changes, edited.jeca));
 }
 
 export const ROW_FORMULA_NOTE: Record<RowFormulaKey, string> = {

@@ -5,7 +5,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { setup, register, report, list, cardCheck } from "../harness/web.ts";
+import { setup, register, report, list, cardCheck, edit } from "../harness/web.ts";
 import { PEOPLE } from "../harness/fake-people.ts";
 import {
   customerBase,
@@ -16,6 +16,8 @@ import {
   staffCardRows,
   summarizeCustomers,
 } from "@/lib/customer-filter";
+import { diffSale } from "@/lib/sale-edit";
+import { incentiveCounts } from "@/lib/incentive";
 import { isCardTarget } from "@/lib/card-message";
 
 const [A, B, C, D, E] = PEOPLE;
@@ -97,4 +99,23 @@ test("5) 장표는 읽기만 (실력지표 계산으로 시트가 바뀌지 않�
   staffCardRows(base);
   filterNumbered(numberCustomers(sales, ""), { scho: "all", pilL: "all", insurance: "all", card: "O" });
   assert.equal(JSON.stringify(ss.month().rows), before);
+});
+
+test("제카 칸에 입력한 카드사명을 저장하면 카드실적과 인센에 반영된다", async () => {
+  const { sales } = await sample();
+  const sale = sales.find((row) => row.customer === C.name)!;
+  assert.equal(isCardTarget(sale), false);
+  const legacy = { ...sale, jeca: "현대" };
+  const repair = diffSale(legacy, { jeca: legacy.jeca });
+  assert.deepEqual(repair.filter(({ key }) => ["jeca", "cardType", "cardChecked"].includes(key))
+    .map(({ key, after }) => [key, after]), [["jeca", "O"], ["cardType", "현대"], ["cardChecked", ""]]);
+  const before = incentiveCounts("2026-10", sales, []).rows.find((row) => row.name === sale.staff)!;
+  const saved = await edit(sale, { jeca: "현대" });
+  assert.equal(saved.ok, true, saved.message);
+  const updated = await list();
+  const row = updated.find((item) => item.row === sale.row)!;
+  assert.deepEqual([row.jeca, row.cardType, row.cardChecked], ["O", "현대", ""]);
+  assert.equal(isCardTarget(row), true);
+  const after = incentiveCounts("2026-10", updated, []).rows.find((item) => item.name === sale.staff)!;
+  assert.equal(after.counts.card, before.counts.card + 1);
 });

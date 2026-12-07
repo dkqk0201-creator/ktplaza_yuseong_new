@@ -389,7 +389,7 @@ export function SaleDetail({
   }
 
   function startEdit() {
-    setEdited({});
+    setEdited({ jeca: sale.jeca });
     setNotesEdit({});
     setLinkDraft({});
     setVEdit({});
