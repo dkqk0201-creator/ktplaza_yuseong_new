@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { applyFilter, dataMonths, isMixedSale, monthLabel, monthOptions, monthSummary, retypeLines, saleBudget, shiftMonth } from "@/lib/wired/calc";
+import { activeLineNumbers, applyFilter, dataMonths, isMixedSale, monthLabel, monthOptions, monthSummary, retypeLines, saleBudget, shiftMonth } from "@/lib/wired/calc";
 import { SALE_TYPES, WIRED_PRODUCTS, type SaleType, type WiredProduct, type WiredSale } from "@/lib/wired/types";
 import { EmptyBox } from "@/components/work-ui";
 import { useWiredSales } from "@/components/wired/use-wired-sales";
@@ -29,6 +29,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
   const months = useMemo(() => monthOptions(sales, today, p.month), [sales, today, p.month]);
   const withData = useMemo(() => dataMonths(sales), [sales]);
   const sellers = useMemo(() => [...new Set(sales.map((s) => s.seller).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko")), [sales]);
+  const numbers = useMemo(() => activeLineNumbers(sales), [sales]);
   const rows = useMemo(() => {
     const t = q.trim();
     const digits = t.replace(/\D/g, "");
@@ -55,7 +56,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
           {p.month !== thisMonth && (
             <button type="button" className="rounded-full px-3 py-1 text-xs font-semibold text-brand ring-1 ring-brand/40" onClick={() => p.setMonth(thisMonth)}>이번 달</button>
           )}
-          <span className="text-xs text-ink-muted">판매월 = 고객 접수 월</span>
+          <span className="text-xs text-ink-muted">판매월 = 고객 접수 월 · 상품 순번은 삭제·취소 제외</span>
         </div>
         {withData.length > 0 && (
           <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-ink-sub" aria-label="자료가 있는 달">
@@ -133,7 +134,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
             <table className="w-full min-w-[1150px] text-sm">
               <thead className="bg-zinc-50 text-xs text-ink-sub">
                 <tr>
-                  {["접수일", "개통 예정일", "판매구분", "고객명", "접속번호", "판매자", "상품별 판매 (번호·상품·요금제)", "확보 합계", "고객혜택", "잔여", "동판", "개통", "점장관리"].map((h) => (
+                  {["접수일", "개통 예정일", "판매구분", "고객명", "접속번호", "판매자", "상품별 판매 (순번·상품·요금제)", "확보 합계", "고객혜택", "잔여", "동판", "개통", "점장관리"].map((h) => (
                     <th key={h} scope="col" className="px-3 py-2.5 text-left font-semibold whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
@@ -151,7 +152,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">{lineText(s.line)}</td>
                       <td className="px-3 py-2.5 whitespace-nowrap">{s.seller}</td>
-                      <td className="px-3 py-2.5"><UnitList sale={s} showPlan showSaleType /></td>
+                      <td className="px-3 py-2.5"><UnitList sale={s} numbers={numbers} showPlan showSaleType /></td>
                       <td className="px-3 py-2.5 text-right whitespace-nowrap text-emerald-700">{won(b.secured)}</td>
                       <td className="px-3 py-2.5 text-right whitespace-nowrap text-rose-600">−{won(b.benefit)}</td>
                       <td className="px-3 py-2.5 text-right whitespace-nowrap font-semibold">{signedWon(b.remaining)}</td>
@@ -178,7 +179,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
                       <span className="text-base font-semibold text-ink">{s.customer}</span>
                       <span className="text-sm text-ink-sub tabular-nums">{lineText(s.line)}</span>
                     </div>
-                    <div className="mt-1.5 text-sm"><UnitList sale={s} showSaleType /></div>
+                    <div className="mt-1.5 text-sm"><UnitList sale={s} numbers={numbers} showSaleType /></div>
                     <div className="mt-1.5 text-xs text-ink-sub tabular-nums">잔여 <b className="text-ink">{signedWon(b.remaining)}</b> (확보 {won(b.secured)} − 고객혜택 {won(b.benefit)})</div>
                   </button>
                 </li>
@@ -187,7 +188,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
           </ul>
         </>
       )}
-      {detail && <SaleDetailDialog sale={detail} today={today} onClose={() => setOpenId(null)} />}
+      {detail && <SaleDetailDialog sale={detail} numbers={numbers} today={today} onClose={() => setOpenId(null)} />}
     </>
   );
 }

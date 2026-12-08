@@ -15,7 +15,7 @@ import { calculateBudget } from "@/lib/budget";
 import { parseWiredReports } from "@/lib/wired/report";
 import { activeStaffNames } from "@/lib/data/staff-list";
 import {
-  applyFilter, dataMonths, monthOptions, monthRange, monthSummary, shiftMonth, sumBudget, wiredStaffPerformance, wiredStats,
+  activeLineNumbers, applyFilter, dataMonths, monthOptions, monthRange, monthSummary, shiftMonth, sumBudget, wiredStaffPerformance, wiredStats,
 } from "@/lib/wired/calc";
 import type { WiredDeletedSale, WiredSale } from "@/lib/wired/types";
 
@@ -163,4 +163,21 @@ test("5) 직원별: 약정갱신 인터넷·TV·GTT = 접수 1 · 약정갱신 �
   // 무선 판매는 섞이지 않음 (무선 장표·예산 불변)
   assert.equal(JSON.stringify(e.ss.month().rows), e.wirelessBefore);
   assert.equal(JSON.stringify(calculateBudget(await list())), e.wirelessBudget);
+});
+
+test("판매내역 순번은 삭제한 상품을 제외하고 월·판매구분별 1번부터 표시", async () => {
+  await env();
+  const renew = { 판매구분: "약정갱신", 접수일: "12.05", 개통일: "12.05", 고객혜택: "0", 동판: "약동" };
+  const removed = await add({ ...renew, 상품명: "인터넷, TV, 추가TV", 요금제: "에센스, 모든지, 모든지" });
+  const current = await add({ ...renew, 상품명: "인터넷, TV", 요금제: "에센스, 모든지" });
+  assert.deepEqual(current.lines.map((line) => line.no), [4, 5]);
+  const deleted = await edit({ op: "delete", requestId: rid(), id: removed.id, version: removed.version });
+  assert.equal(deleted.status, 200);
+  const newSale = await add({ 접수일: "12.05", 개통일: "12.07" });
+  const previous = await add();
+  const numbers = activeLineNumbers(await getSales());
+  assert.deepEqual(current.lines.map((line) => numbers.get(line.id)), [1, 2]);
+  assert.ok(removed.lines.every((line) => !numbers.has(line.id)));
+  assert.equal(numbers.get(newSale.lines[0].id), 1);
+  assert.equal(numbers.get(previous.lines[0].id), 1);
 });

@@ -112,14 +112,14 @@ export function SaleTypeCell({ sale }: { sale: WiredSale }) {
 }
 
 /** 상품별 판매 (번호·상품) — "순신규 No.3 인터넷" */
-export function UnitList({ sale, showPlan = false, showSaleType = false }: { sale: WiredSale; showPlan?: boolean; showSaleType?: boolean }) {
+export function UnitList({ sale, showPlan = false, showSaleType = false, numbers }: { sale: WiredSale; showPlan?: boolean; showSaleType?: boolean; numbers?: ReadonlyMap<string, number> }) {
   const units = unitsOf(sale);
   if (units.length > 0 && !units[0].line) return <ProductBadges products={sale.products} />;
   return (
     <ul className="space-y-0.5">
       {units.map((u) => (
         <li key={u.key} className="flex flex-wrap items-center gap-1 text-xs whitespace-nowrap">
-          <span className="font-semibold tabular-nums text-ink-sub">{showSaleType || u.line!.saleType !== sale.saleType ? lineLabel(u.line) : `No.${u.line!.no}`}</span>
+          <span className="font-semibold tabular-nums text-ink-sub">{showSaleType || u.line!.saleType !== sale.saleType ? lineLabel(u.line, numbers) : `No.${numbers?.get(u.line!.id) ?? u.line!.no}`}</span>
           <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] font-semibold text-ink-sub">{u.product}</span>
           {u.opened && u.target && <span className="text-[10px] font-bold text-emerald-700">✓개통</span>}
           {!u.target && <span className="text-[10px] text-ink-muted">재약정</span>}
@@ -311,7 +311,7 @@ export function PeriodFilter({
 }
 
 /* ── 판매 상세 (예산 구성·이력·예산 수정) ── */
-export function SaleDetailDialog({ sale, today, onClose }: { sale: WiredSale; today: string; onClose: () => void }) {
+export function SaleDetailDialog({ sale, today, onClose, numbers }: { sale: WiredSale; today: string; onClose: () => void; numbers?: ReadonlyMap<string, number> }) {
   const [history, setHistory] = useState<WiredHistoryEntry[] | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [seq, setSeq] = useState(0);
@@ -370,7 +370,7 @@ export function SaleDetailDialog({ sale, today, onClose }: { sale: WiredSale; to
             <table className="w-full text-sm">
               <thead className="bg-zinc-50 text-xs text-ink-sub">
                 <tr>
-                  {["판매번호", "상품", "요금제", "개통"].map((h) => (
+                  {[numbers ? "상품 순번" : "판매번호", "상품", "요금제", "개통"].map((h) => (
                     <th key={h} scope="col" className="px-3 py-1.5 text-left font-semibold">{h}</th>
                   ))}
                 </tr>
@@ -378,7 +378,7 @@ export function SaleDetailDialog({ sale, today, onClose }: { sale: WiredSale; to
               <tbody className="divide-y divide-line">
                 {units.map((u) => (
                   <tr key={u.key}>
-                    <td className="px-3 py-1.5 whitespace-nowrap font-semibold tabular-nums">{lineLabel(u.line)} <span className="text-[10px] font-normal text-ink-muted">({u.line!.month})</span></td>
+                    <td className="px-3 py-1.5 whitespace-nowrap font-semibold tabular-nums">{lineLabel(u.line, numbers)} <span className="text-[10px] font-normal text-ink-muted">({u.line!.month})</span></td>
                     <td className="px-3 py-1.5">{u.product}</td>
                     <td className="px-3 py-1.5">{u.plan || <span className="text-ink-muted">미입력</span>}</td>
                     <td className="px-3 py-1.5 text-xs whitespace-nowrap">{!u.target ? <span className="text-ink-muted">대상 아님 (약정갱신 재약정)</span> : u.opened ? <span className="font-bold text-emerald-700">완료 {u.line!.openedAt.slice(5, 16)}</span> : <span className="text-ink-sub">미완료</span>}</td>

@@ -118,9 +118,23 @@ export function noOpenTarget(s: WiredSale): boolean {
   return s.lines.length > 0 && !s.lines.some((l) => isOpenTarget(l.saleType, l.product));
 }
 
+/** 판매내역에 표시할 상품 순번 (조회된 사용 중 상품만, 번호월·판매구분별). */
+export function activeLineNumbers(sales: readonly WiredSale[]): ReadonlyMap<string, number> {
+  const lines = sales.flatMap((sale) => sale.lines).sort((a, b) => a.no - b.no);
+  const counts = new Map<string, number>();
+  const numbers = new Map<string, number>();
+  for (const line of lines) {
+    const key = `${line.month}|${line.saleType}`;
+    const next = (counts.get(key) ?? 0) + 1;
+    counts.set(key, next);
+    numbers.set(line.id, next);
+  }
+  return numbers;
+}
+
 /** "순신규 No.3" (번호 없는 1차 등록은 "번호 없음") */
-export function lineLabel(l: WiredLine | null): string {
-  return l ? `${l.saleType} No.${l.no}` : "번호 없음 (이전 등록)";
+export function lineLabel(l: WiredLine | null, numbers?: ReadonlyMap<string, number>): string {
+  return l ? `${l.saleType} No.${numbers?.get(l.id) ?? l.no}` : "번호 없음 (이전 등록)";
 }
 
 /** 일부 상품만 개통 완료 (예산은 아직 예정) */
