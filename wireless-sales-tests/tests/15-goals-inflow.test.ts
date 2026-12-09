@@ -11,7 +11,7 @@ import { countMetrics, saleMetrics, dongpanType, dongpanNeedsCheck, PRODUCT_METR
 import { aggregateStaffPerformance } from "@/lib/staff-performance";
 import { parseSheetRow, type SheetSale } from "@/lib/sheet-record";
 import { INFLOW_SOURCES, parseInflow, inflowOf, linkValueError, emptyLink } from "@/lib/sale-link";
-import { achievement, parseGoalInput, parseGoalChange } from "@/lib/goals";
+import { achievement, parseGoalInput, parseGoalChange, splitWeeklyGoal } from "@/lib/goals";
 import { monthForSheet, sheetForMonth, previousMonth } from "@/lib/month-sheet";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -407,4 +407,26 @@ test("15) 판매연결 저장은 로그인·같은 사이트 요청만 (Apps Scr
   const noCookie = await linkPOST(new Request("https://test.invalid/api/sales/link", { method: "POST", headers: { origin: "https://test.invalid" }, body: "{}" }));
   assert.equal(noCookie.status, 401);
   assert.equal(gas.calls.length, before);
+});
+
+test("주간 근무일 배분 합계와 월별 근무일·등록·발행 저장", async () => {
+  setup();
+  const month = "2026-12";
+  const staff = STAFF[0];
+  const entries = [
+    { scope: "store", staffId: "", staffName: "", metric: "wired", before: null, value: 12 },
+    { scope: "staff", staffId: staff.id, staffName: staff.name, metric: "week2_work", before: null, value: 31 },
+    { scope: "staff", staffId: staff.id, staffName: staff.name, metric: "week2_prospect", before: null, value: 3 },
+    { scope: "store", staffId: "", staffName: "", metric: "week2_clip", before: null, value: 2 },
+  ];
+  const saved = await post(boardPOST, { month, items: entries });
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  const loaded = await get(boardGET, "/api/goals/board?month=2026-12");
+  const values = Object.fromEntries((loaded.goals as { metric: string; value: number }[]).map(({ metric, value }) => [metric, value]));
+  for (const entry of entries) assert.equal(values[entry.metric], entry.value);
+  const otherMonth = await get(boardGET, "/api/goals/board?month=2027-01");
+  assert.deepEqual(otherMonth.goals, []);
+  const days = [0, 5, 3, 4, 2];
+  assert.deepEqual(days.map((_, i) => splitWeeklyGoal(17, days, i)), [0, 6, 4, 5, 2]);
+  assert.equal(splitWeeklyGoal(17, [0, 0], 0), null);
 });

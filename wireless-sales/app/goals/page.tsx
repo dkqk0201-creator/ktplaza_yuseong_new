@@ -9,7 +9,7 @@ export default function GoalsPage() {
     <>
       <PageHeader
         title="목표관리"
-        description="매장·직원별 월 목표(지표별)를 정하고, C열 개통일 기준 실적·달성률·전주·전월 비교·직원별 예산을 봅니다."
+        description="월 목표와 누적 실적을 확인하고, 직원 근무일정에 따라 주간 목표를 세웁니다."
       />
       <GoalView />
     </>
