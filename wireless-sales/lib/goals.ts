@@ -8,6 +8,30 @@ import { PRODUCT_METRIC_KEYS, isProductMetricKey, type ProductMetricKey } from "
  * 매장 목표와 직원 목표 합계는 다를 수 있다 — 각각 따로 보관하고 따로 비교한다.
  */
 
+export const PLAN_METRICS = [
+  ["postpaid", "후불"], ["wired", "유선"], ["dongpan", "동판"],
+  ["prospect", "가망고객등록"], ["regular", "단골등록"], ["review", "리뷰등록"],
+] as const;
+
+export const PUBLISH_CHANNELS = [
+  ["blog", "블로그"], ["threads", "스레드"], ["instagram", "인스타"], ["clip", "네이버 클립"],
+] as const;
+
+type PlanMetric = (typeof PLAN_METRICS)[number][0];
+export type GoalMetric = ProductMetricKey | PlanMetric | `week${number}_${string}`;
+
+function isGoalMetric(metric: unknown): metric is GoalMetric {
+  return isProductMetricKey(metric) || (typeof metric === "string" &&
+    /^(wired|prospect|regular|review|week[1-6]_(work|prospect|regular|review|blog|threads|instagram|clip))$/.test(metric));
+}
+
+export function splitWeeklyGoal(goal: number | null, workdays: readonly number[], index: number): number | null {
+  const total = workdays.reduce((sum, days) => sum + days, 0);
+  if (goal === null || total === 0) return null;
+  const prior = workdays.slice(0, index).reduce((sum, days) => sum + days, 0);
+  return Math.round(goal * (prior + workdays[index]) / total) - Math.round(goal * prior / total);
+}
+
 export type GoalScope = "store" | "staff";
 
 export interface GoalItem {
@@ -16,7 +40,7 @@ export interface GoalItem {
   staffId: string;
   /** 저장 당시 직원명 (참고) */
   staffName: string;
-  metric: ProductMetricKey;
+  metric: GoalMetric;
   value: number;
 }
 
@@ -35,14 +59,14 @@ export interface GoalChange {
   scope: GoalScope;
   staffId: string;
   staffName: string;
-  metric: ProductMetricKey;
+  metric: GoalMetric;
   before: number | null;
   value: number | null;
 }
 
 export const GOAL_MAX = 100000;
 
-export function goalKey(scope: GoalScope, staffId: string, metric: ProductMetricKey): string {
+export function goalKey(scope: GoalScope, staffId: string, metric: GoalMetric): string {
   return `${scope}|${scope === "store" ? "" : staffId}|${metric}`;
 }
 
@@ -82,7 +106,7 @@ export function parseGoalItem(raw: unknown): GoalItem | null {
   const r = raw as Record<string, unknown>;
   const scope = r.scope === "store" || r.scope === "staff" ? r.scope : null;
   const value = Number(r.value);
-  if (!scope || !isProductMetricKey(r.metric) || !Number.isInteger(value) || value < 0 || value > GOAL_MAX) return null;
+  if (!scope || !isGoalMetric(r.metric) || !Number.isInteger(value) || value < 0 || value > GOAL_MAX) return null;
   const staffId = typeof r.staffId === "string" ? r.staffId : "";
   if (scope === "staff" && !/^st-\d{3}$/.test(staffId)) return null;
   return {
@@ -105,7 +129,7 @@ export function parseGoalChange(raw: unknown): GoalChange | null {
   const value = num(r.value);
   const staffId = typeof r.staffId === "string" ? r.staffId : "";
   const staffName = typeof r.staffName === "string" ? r.staffName.trim().slice(0, 20) : "";
-  if (!scope || !isProductMetricKey(r.metric) || before === undefined || value === undefined) return null;
+  if (!scope || !isGoalMetric(r.metric) || before === undefined || value === undefined) return null;
   if (scope === "staff" ? !/^st-\d{3}$/.test(staffId) : staffId !== "") return null;
   return { scope, staffId, staffName: scope === "staff" ? staffName : "", metric: r.metric, before, value };
 }

@@ -151,7 +151,7 @@ function wsGoalItemError_(item) {
   if (item.scope !== "store" && item.scope !== "staff") return "목표 대상이 올바르지 않습니다.";
   if (item.scope === "staff" && !/^st-\d{3}$/.test(String(item.staffId || ""))) return "직원 ID 가 올바르지 않습니다.";
   if (item.scope === "store" && item.staffId) return "매장 목표에는 직원 ID 를 넣지 않습니다.";
-  if (WS_GOAL_METRICS.indexOf(item.metric) < 0) return "목표 지표가 올바르지 않습니다.";
+  if (WS_GOAL_METRICS.indexOf(item.metric) < 0 && !/^(wired|prospect|regular|review|week[1-6]_(work|prospect|regular|review|blog|threads|instagram|clip))$/.test(item.metric)) return "목표 지표가 올바르지 않습니다.";
   var check = function (v) {
     return v === null || (typeof v === "number" && v >= 0 && v <= WS_GOAL_MAX && Math.floor(v) === v);
   };

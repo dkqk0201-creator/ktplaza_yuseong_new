@@ -1,14 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useFreshSalesData, useSalesData } from "@/components/sales-data-provider";
+import { useFreshSalesData } from "@/components/sales-data-provider";
 import { SalesDataGate, sheetLabel, sheetToYearMonth } from "@/components/sales-data-status";
-import { useMonthSales } from "@/components/use-month-sales";
-import { EmptyBox, SummaryTile } from "@/components/work-ui";
+import { EmptyBox } from "@/components/work-ui";
 import { STAFF, activeStaffNames, staffIdForName } from "@/lib/data/staff-list";
 import { formatNumber, todayInKorea } from "@/lib/format";
 import {
   achievement,
+  PLAN_METRICS, PUBLISH_CHANNELS, splitWeeklyGoal, type GoalMetric,
   goalKey,
   goalMap,
   parseGoalInput,
@@ -17,25 +17,12 @@ import {
   type GoalItem,
   type GoalScope,
 } from "@/lib/goals";
-import { nextMonth, previousMonth, salesAcrossMonths, sheetForMonth } from "@/lib/month-sheet";
-import {
-  PRODUCT_METRICS,
-  PRODUCT_METRIC_LABEL,
-  UNCONFIRMED_METRICS,
-  countMetrics,
-  isProductMetricKey,
-  type MetricCounts,
-  type ProductMetricKey,
-} from "@/lib/product-metrics";
+import { previousMonth } from "@/lib/month-sheet";
+import { countMetrics, isProductMetricKey, PRODUCT_METRIC_LABEL } from "@/lib/product-metrics";
 import { addDays, budgetTotals, inRange, monthPeriod, weekStart } from "@/lib/sales-analysis";
+import { monthSummary } from "@/lib/wired/calc";
+import type { WiredSale } from "@/lib/wired/types";
 import type { SheetSale } from "@/lib/sheet-record";
-
-/*
- * 목표관리 (점장 전용): 매장·직원별 월 목표(지표별) 입력·이력, 목표 대비 실적, 전주·전월 비교, 직원별 예산.
- * 실적은 C열 개통일 기준, 지표는 lib/product-metrics.ts (직원 실적관리와 같은 숫자).
- * 목표 미설정은 "미설정"으로 보여 주고 0% 로 계산하지 않는다. 매장 목표와 직원 목표 합계는 따로 보여 준다.
- * 남은 근무일수·일평균 필요 건수는 가망고객관리 웹앱의 실제 근무 데이터 연동 후 표시한다 (지금은 추정하지 않음).
- */
 
 interface Row {
   scope: GoalScope;
@@ -48,25 +35,35 @@ const STORE_ID = "";
 
 export function GoalView() {
   useFreshSalesData();
-  // 월 시트 목록 (전월 시트가 있는지 확인용)
-  const { sheets } = useSalesData();
   return (
     <SalesDataGate>
-      {(data) => <GoalBody key={data.sheet} sheet={data.sheet} sheets={sheets} sales={data.sales} />}
+      {(data) => <GoalBody key={data.sheet} sheet={data.sheet} sales={data.sales} />}
     </SalesDataGate>
   );
 }
 
-function GoalBody({ sheet, sheets, sales }: { sheet: string; sheets: string[]; sales: SheetSale[] }) {
-  const today = todayInKorea();
+function GoalBody({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
   const month = sheetToYearMonth(sheet);
   const prevMonth = previousMonth(month);
-  const prevSheet = sheetForMonth(prevMonth, today);
-  const prev = useMonthSales(prevSheet && sheets.includes(prevSheet) ? prevSheet : null);
-  // 다음 달 시트 (지난 달을 볼 때 월말 주가 다음 달에 걸치면 두 달을 합산)
-  const nextSheet = sheetForMonth(nextMonth(month), today);
-  const next = useMonthSales(nextSheet && sheets.includes(nextSheet) ? nextSheet : null);
-
+  const [wired, setWired] = useState<WiredSale[] | null>(null);
+  const [wiredError, setWiredError] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/api/wired/sales", { cache: "no-store", signal: controller.signal })
+      .then((response) => response.json())
+      .then((body) => {
+        if (!body.ok || !Array.isArray(body.sales)) throw new Error("wired");
+        setWired(body.sales);
+      })
+      .catch(() => { if (!controller.signal.aborted) setWiredError(true); });
+    return () => controller.abort();
+  }, []);
+  const period = monthPeriod(month);
+  const weeks: string[][] = [];
+  for (let start = weekStart(period.start); start <= period.end; start = addDays(start, 7)) {
+    weeks.push(Array.from({ length: 7 }, (_, day) => addDays(start, day))
+      .filter((date) => date >= period.start && date <= period.end));
+  }
   const [goals, setGoals] = useState<GoalItem[] | null>(null);
   const [history, setHistory] = useState<GoalHistoryItem[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -105,17 +102,32 @@ function GoalBody({ sheet, sheets, sales }: { sheet: string; sheets: string[]; s
   }, [sales, month]);
 
   const map = useMemo(() => goalMap(goals ?? []), [goals]);
-  const goalOf = (row: Row, metric: ProductMetricKey) => map.get(goalKey(row.scope, row.staffId, metric)) ?? null;
-  const draftKey = (row: Row, metric: ProductMetricKey) => goalKey(row.scope, row.staffId, metric);
+  const goalOf = (row: Row, metric: GoalMetric) => map.get(goalKey(row.scope, row.staffId, metric)) ?? null;
+  const draftKey = (row: Row, metric: GoalMetric) => goalKey(row.scope, row.staffId, metric);
+
+  const manualMetrics = PLAN_METRICS.slice(3);
+  const weekKey = (index: number, key: string): GoalMetric => `week${index + 1}_${key}`;
+  const planFields = rows.flatMap((row) => {
+    if (row.scope === "staff" && !row.staffId) return [];
+    const fields: { row: Row; key: GoalMetric; label: string; max?: number }[] =
+      PLAN_METRICS.map(([key, label]) => ({ row, key, label }));
+    weeks.forEach((_, index) => {
+      if (row.scope === "store") {
+        PUBLISH_CHANNELS.forEach(([key, label]) => fields.push({ row, key: weekKey(index, key), label }));
+      } else {
+        fields.push({ row, key: weekKey(index, "work"), label: "근무일정", max: 63 });
+        manualMetrics.forEach(([key, label]) => fields.push({ row, key: weekKey(index, key), label }));
+      }
+    });
+    return fields;
+  });
 
   function startEdit(source: Map<string, number> = map) {
     const next: Record<string, string> = {};
-    for (const row of rows) {
-      if (row.scope === "staff" && !row.staffId) continue;
-      for (const { key } of PRODUCT_METRICS) {
-        const v = source.get(draftKey(row, key));
-        next[draftKey(row, key)] = v === undefined ? "" : String(v);
-      }
+    for (const { row, key } of planFields) {
+      const id = draftKey(row, key);
+      const value = (key.startsWith("week") ? map : source).get(id);
+      next[id] = value === undefined ? "" : String(value);
     }
     setDraft(next);
     setEditing(true);
@@ -144,19 +156,14 @@ function GoalBody({ sheet, sheets, sales }: { sheet: string; sheets: string[]; s
   const problems: string[] = [];
   const changes: GoalChange[] = [];
   if (editing) {
-    for (const row of rows) {
-      if (row.scope === "staff" && !row.staffId) continue;
-      for (const { key } of PRODUCT_METRICS) {
-        const parsed = parseGoalInput(draft[draftKey(row, key)] ?? "");
-        if (parsed === undefined) {
-          problems.push(`${row.name} ${PRODUCT_METRIC_LABEL[key]}: 0 이상의 정수 또는 빈칸`);
-          continue;
-        }
-        const before = goalOf(row, key);
-        if (parsed !== before) {
-          changes.push({ scope: row.scope, staffId: row.staffId, staffName: row.scope === "staff" ? row.name : "", metric: key, before, value: parsed });
-        }
+    for (const { row, key, label, max } of planFields) {
+      const parsed = parseGoalInput(draft[draftKey(row, key)] ?? "");
+      if (parsed === undefined || (max !== undefined && parsed !== null && parsed > max)) {
+        problems.push(`${row.name} ${label} 입력값을 확인해 주세요.`);
+        continue;
       }
+      const before = goalOf(row, key);
+      if (parsed !== before) changes.push({ scope: row.scope, staffId: row.staffId, staffName: row.scope === "staff" ? row.name : "", metric: key, before, value: parsed });
     }
   }
 
@@ -185,37 +192,47 @@ function GoalBody({ sheet, sheets, sales }: { sheet: string; sheets: string[]; s
     setSaving(false);
   }
 
-  // 전주·전월 비교 (기준일: 이번 달이면 오늘, 지난 달이면 그 달 말일)
-  // 주 = 월요일~일요일. 월말·월초에 걸친 주는 앞뒤 달 장표를 함께 합산한다
-  const period = monthPeriod(month);
-  const current = today >= period.start && today <= period.end;
-  const refDay = current ? today : period.end;
-  const thisWeek = weekStart(refDay);
-  const thisWeekEnd = current ? today : addDays(thisWeek, 6);
-  const lastWeek = addDays(thisWeek, -7);
-  const pool = useMemo(() => salesAcrossMonths(prev.sales, sales, next.sales), [sales, prev.sales, next.sales]);
-  const staffSum = (metric: ProductMetricKey): number | null => {
-    let sum: number | null = null;
-    for (const row of rows) {
-      if (row.scope !== "staff") continue;
-      const g = goalOf(row, metric);
-      if (g !== null) sum = (sum ?? 0) + g;
+  const store = rows[0];
+  const staffRows = rows.slice(1);
+  const [selectedStaff, setSelectedStaff] = useState("");
+  const [selectedWeek, setSelectedWeek] = useState(() => Math.max(0, weeks.findIndex((days) => days.includes(todayInKorea()))));
+  const row = rows.find((item) => item.name === selectedStaff) ?? store;
+  const week = weeks[selectedWeek] ?? [];
+  const start = week[0] ?? period.end;
+  const end = week.at(-1) ?? period.end;
+  const valueOf = (subject: Row, key: GoalMetric) =>
+    editing ? parseGoalInput(draft[draftKey(subject, key)] ?? "") ?? null : goalOf(subject, key);
+  const count = (subject: Row, key: (typeof PLAN_METRICS)[number][0], index?: number): number | null => {
+    if (key === "postpaid" || key === "dongpan") {
+      return countMetrics(index === undefined ? subject.sales : inRange(subject.sales, start, end))[key];
     }
-    return sum;
+    if (key === "wired") {
+      if (!wired) return null;
+      const from = index === undefined ? period.start : start;
+      const to = index === undefined ? period.end : end;
+      return monthSummary(wired.filter((sale) => sale.receivedAt >= from && sale.receivedAt <= to &&
+        (subject.scope === "store" || sale.seller === subject.name))).units;
+    }
+    const subjects = subject.scope === "store" ? staffRows : [subject];
+    const indexes = index === undefined ? weeks.map((_, i) => i) : [index];
+    const entered = subjects.flatMap((person) => indexes.map((i) => valueOf(person, weekKey(i, key)))).filter((n) => n !== null);
+    return entered.length ? entered.reduce((sum, n) => sum + n, 0) : null;
   };
-
-  const storeCounts = countMetrics(sales);
-  const storePostpaid = achievement(goalOf(rows[0], "postpaid"), storeCounts.postpaid);
+  const workdays = (index: number) => (row.scope === "store" ? staffRows : [row]).reduce((sum, person) => {
+    const mask = valueOf(person, weekKey(index, "work")) ?? 0;
+    return sum + weeks[index].filter((_, day) => (mask & (1 << day)) !== 0).length;
+  }, 0);
+  const weights = weeks.map((_, i) => workdays(i));
+  const show = (n: number | null) => n === null ? "—" : `${formatNumber(n)}건`;
+  const input = (subject: Row, key: GoalMetric, label: string) => (
+    <input aria-label={label} inputMode="numeric" value={draft[draftKey(subject, key)] ?? ""}
+      placeholder="미입력" disabled={saving || (subject.scope === "staff" && !subject.staffId)}
+      onChange={(e) => setDraft((d) => ({ ...d, [draftKey(subject, key)]: e.target.value }))}
+      className="w-20 rounded border border-line px-2 py-1 text-right" />
+  );
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <SummaryTile label={`${sheetLabel(sheet)} 개통 (판매 행)`} value={`${formatNumber(storeCounts.sales)}건`} />
-        <SummaryTile label="후불 실적" value={`${formatNumber(storeCounts.postpaid)}건`} />
-        <SummaryTile label="매장 후불 목표" value={storePostpaid.goal === null ? "미설정" : `${formatNumber(storePostpaid.goal)}건`} />
-        <SummaryTile label="후불 달성률" value={rateText(storePostpaid.goal, storePostpaid.rate)} />
-      </div>
-
       {loadError && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">{loadError}</p>}
       {notice && (
         <p role={notice.tone === "error" ? "alert" : "status"} className={`rounded-lg px-3 py-2 text-sm font-semibold ${notice.tone === "error" ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-800"}`}>
@@ -226,7 +243,7 @@ function GoalBody({ sheet, sheets, sales }: { sheet: string; sheets: string[]; s
       <section aria-label="목표 대비 실적" className="overflow-x-auto rounded-xl border border-line bg-white">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
           <h2 className="text-sm font-bold text-ink">{sheetLabel(sheet)} 목표 대비 실적</h2>
-          <span className="text-xs text-ink-muted">실적 / 목표 · 달성률 · 남은 목표 (C열 개통일 기준)</span>
+          <span className="text-xs text-ink-muted">월 목표 · 누적 달성 · 잔여 건수</span>
           <div className="ml-auto flex gap-2">
             {!editing ? (
               <>
@@ -251,102 +268,88 @@ function GoalBody({ sheet, sheets, sales }: { sheet: string; sheets: string[]; s
         </div>
         {editing && (
           <p className="border-b border-line bg-amber-50 px-4 py-2 text-xs text-amber-800">
-            빈칸 = 미설정 (달성률 계산 안 함), 0 = 목표 0건. 매장 후불 목표는 예산관리 화면의 월 목표와 같은 값입니다.
+            빈칸은 미입력, 0은 0건입니다. 매장 후불 목표는 예산관리 화면의 월 목표와 같은 값입니다.
             {problems.length > 0 && <span className="mt-1 block font-semibold text-rose-700">{problems.slice(0, 3).join(" / ")}</span>}
           </p>
         )}
-        <table className="w-full min-w-[1000px] text-sm">
-          <thead className="bg-zinc-50 text-xs text-ink-sub">
-            <tr>
-              <th scope="col" className="sticky left-0 bg-zinc-50 px-3 py-2.5 text-left font-semibold">대상</th>
-              <th scope="col" className="px-3 py-2.5 text-right font-semibold">개통</th>
-              <th scope="col" className="px-3 py-2.5 text-right font-semibold whitespace-nowrap" title="UMNP 는 후불 실적이 아니며 목표 대상이 아님 (직원 실적관리와 같은 기준)">
-                UMNP<span className="ml-1 font-normal text-ink-muted">(후불 아님)</span>
-              </th>
-              {PRODUCT_METRICS.map((m) => (
-                <th key={m.key} scope="col" className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
-                  {m.label}
-                  {UNCONFIRMED_METRICS.has(m.key) && <span className="ml-1 font-normal text-amber-700">(기준 미확정)</span>}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line tabular-nums">
-            {rows.map((row) => {
-              const counts = countMetrics(row.sales);
-              const noId = row.scope === "staff" && !row.staffId;
-              return (
-                <tr key={`${row.scope}-${row.name}`} className={row.scope === "store" ? "bg-brand-soft/30" : undefined}>
-                  <th scope="row" className="sticky left-0 bg-white px-3 py-2.5 text-left font-semibold whitespace-nowrap text-ink">
-                    {row.name}
-                    {noId && <span className="block text-xs font-normal text-amber-700">직원 ID 없음 (목표 입력 불가)</span>}
-                  </th>
-                  <td className="px-3 py-2.5 text-right text-ink">{formatNumber(counts.sales)}</td>
-                  <td className="px-3 py-2.5 text-right text-ink-sub">{formatNumber(counts.umnp)}</td>
-                  {PRODUCT_METRICS.map(({ key }) => (
-                    <td key={key} className="px-3 py-2 text-right align-top whitespace-nowrap">
-                      {editing && !noId ? (
-                        <input
-                          aria-label={`${row.name} ${PRODUCT_METRIC_LABEL[key]} 목표`}
-                          inputMode="numeric"
-                          value={draft[draftKey(row, key)] ?? ""}
-                          placeholder="미설정"
-                          onChange={(e) => setDraft((d) => ({ ...d, [draftKey(row, key)]: e.target.value }))}
-                          className="h-8 w-16 rounded border border-line px-1.5 text-right text-sm"
-                        />
-                      ) : (
-                        <GoalCell actual={counts[key]} goal={goalOf(row, key)} />
-                      )}
-                    </td>
-                  ))}
-                </tr>
-              );
+        <div className="p-4">
+          <label className="text-sm">조회 대상 <select className="ml-2 rounded border border-line p-2" value={selectedStaff} onChange={(e) => setSelectedStaff(e.target.value)}>
+            <option value="">매장 전체</option>
+            {staffRows.map((person) => <option key={person.name}>{person.name}</option>)}
+          </select></label>
+          {wiredError && <p role="alert" className="mt-2 text-sm text-rose-700">유선 실적을 불러오지 못했습니다.</p>}
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {PLAN_METRICS.map(([key, label]) => {
+              const actual = count(row, key);
+              const goal = valueOf(row, key);
+              const remaining = actual === null ? null : achievement(goal, actual).remaining;
+              return <article key={key} className="rounded-lg border border-line p-4">
+                <h3 className="font-bold">{label}</h3>
+                <dl className="mt-2 grid grid-cols-3 gap-1 text-sm">
+                  <div><dt>월 목표</dt><dd className="mt-1 font-bold">{editing ? input(row, key, `${row.name} ${label} 월 목표`) : show(goal)}</dd></div>
+                  <div><dt>누적 달성</dt><dd className="mt-1 text-lg font-bold">{show(actual)}</dd></div>
+                  <div><dt>잔여</dt><dd className="mt-1 text-lg font-bold text-brand">{show(remaining)}</dd></div>
+                </dl>
+              </article>;
             })}
-          </tbody>
-          <tfoot className="border-t-2 border-line text-xs text-ink-sub tabular-nums">
-            <tr>
-              <th scope="row" className="sticky left-0 bg-white px-3 py-2 text-left font-semibold">직원 목표 합계 (참고)</th>
-              <td />
-              <td />
-              {PRODUCT_METRICS.map(({ key }) => {
-                const sum = staffSum(key);
-                const store = goalOf(rows[0], key);
-                return (
-                  <td key={key} className="px-3 py-2 text-right whitespace-nowrap">
-                    {sum === null ? "미설정" : `${formatNumber(sum)}건`}
-                    {sum !== null && store !== null && sum !== store && <span className="block text-amber-700">매장 목표 {formatNumber(store)}와 다름</span>}
-                  </td>
-                );
-              })}
-            </tr>
-          </tfoot>
-        </table>
+          </div>
+          <p className="mt-3 text-xs text-ink-sub">후불·동판은 개통일, 유선은 접수일 기준 상품 건수입니다. 가망고객·단골·리뷰 등록 실적은 주간 입력을 합산합니다.</p>
+        </div>
       </section>
 
-      <CompareSection
-        title={`주간 비교 (${current ? "이번 주" : "마지막 주"} ${thisWeek} ~ ${thisWeekEnd} / 그 전 주 ${lastWeek} ~ ${addDays(lastWeek, 6)})`}
-        rows={rows}
-        current={(r) => inRange(r.scope === "store" ? pool : pool.filter((s) => s.staff === r.name), thisWeek, thisWeekEnd)}
-        previous={(r) => inRange(r.scope === "store" ? pool : pool.filter((s) => s.staff === r.name), lastWeek, addDays(lastWeek, 6))}
-        note={
-          (lastWeek < period.start && prev.sales === null) || (thisWeekEnd > period.end && next.sales === null && !!nextSheet && sheets.includes(nextSheet))
-            ? "앞뒤 달 장표를 불러오지 못해 달에 걸친 주는 불러온 달 판매만 셉니다."
-            : undefined
-        }
-      />
-      <CompareSection
-        title={`월간 비교 (${month} / 전월 ${prevMonth})`}
-        rows={rows}
-        current={(r) => r.sales}
-        previous={(r) => (prev.sales ?? []).filter((s) => r.scope === "store" || s.staff === r.name)}
-        note={
-          prev.sales === null
-            ? prev.loading
-              ? "전월 장표를 불러오는 중입니다."
-              : `전월(${prevMonth}) 장표가 없거나 불러오지 못해 전월 실적은 0 으로 보입니다.`
-            : undefined
-        }
-      />
+      <section className="rounded-xl border border-line bg-white p-4" aria-label="주간 목표">
+        <h2 className="font-bold">주간 목표 · {row.name}</h2>
+        <p className="mt-1 text-sm text-ink-sub">월 목표를 주차별 근무일수에 비례해 배분합니다. 월 목표를 모두 배분하려면 한 달 근무일정을 입력하세요.</p>
+        <div className="my-3 flex flex-wrap gap-2">
+          {weeks.map((days, index) => <button key={index} type="button" aria-pressed={selectedWeek === index}
+            className={`rounded border px-3 py-2 text-sm ${selectedWeek === index ? "border-brand font-bold text-brand" : "border-line"}`}
+            onClick={() => setSelectedWeek(index)}>{index + 1}주차{days.length > 0 && ` · ${days[0].slice(5)}~${days.at(-1)!.slice(5)}`}</button>)}
+        </div>
+        <div className="space-y-2">
+          {(row.scope === "store" ? staffRows : [row]).map((person) => {
+            const key = weekKey(selectedWeek, "work");
+            const id = draftKey(person, key);
+            const mask = valueOf(person, key) ?? 0;
+            return <fieldset key={person.name} className="flex flex-wrap gap-3 rounded border border-line px-3 py-2">
+              <legend className="px-1 text-sm font-semibold">{person.name}</legend>
+              {week.map((date, day) => weekStart(addDays(date, 1)) !== weekStart(date) ? null : <label key={date} className="flex items-center gap-1 text-sm">
+                <input type="checkbox" checked={Boolean(mask & (1 << day))} disabled={!editing || saving || !person.staffId}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setDraft((d) => ({ ...d, [id]: String(checked ? mask | (1 << day) : mask & ~(1 << day)) }));
+                  }} />{date.slice(5)}
+              </label>)}
+            </fieldset>;
+          })}
+        </div>
+        <p className="my-3 text-sm font-semibold">이번 주 근무일 합계 {weights[selectedWeek] ?? 0}일</p>
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {PLAN_METRICS.map(([key, label]) => <div key={key} className="rounded border border-line p-3 text-sm">
+            <h3 className="font-bold">{label}</h3>
+            <p className="mt-1">주간 목표 <b>{show(splitWeeklyGoal(valueOf(row, key), weights, selectedWeek))}</b></p>
+            <div className="mt-1">주간 달성 {editing && row.scope === "staff" && manualMetrics.some(([metric]) => metric === key)
+              ? input(row, weekKey(selectedWeek, key), `${row.name} ${label} 주간 달성`) : <b>{show(count(row, key, selectedWeek))}</b>}</div>
+          </div>)}
+        </div>
+        {editing && row.scope === "store" && <p className="mt-2 text-xs text-ink-sub">등록 실적은 조회 대상에서 직원을 선택해 입력하세요.</p>}
+      </section>
+
+      <section className="rounded-xl border border-line bg-white p-4" aria-label="점장 발행 실적">
+        <h2 className="font-bold">점장 발행 실적</h2>
+        <p className="mt-1 text-sm text-ink-sub">월·수·금 블로그·스레드 글 발행 · 화·목 인스타·네이버 클립 숏폼 제작 및 발행</p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {PUBLISH_CHANNELS.map(([key, label]) => {
+            const recorded = weeks.map((_, index) => valueOf(store, weekKey(index, key))).filter((n) => n !== null);
+            return <div key={key} className="rounded border border-line p-3 text-sm">
+              <h3 className="font-bold">{label}</h3>
+              <p className="mt-1">월 누적 <b className="text-lg">{show(recorded.length ? recorded.reduce((sum, n) => sum + n, 0) : null)}</b></p>
+              <div className="mt-1">{selectedWeek + 1}주차 발행 {editing
+                ? input(store, weekKey(selectedWeek, key), `${label} 주간 발행 건수`)
+                : show(valueOf(store, weekKey(selectedWeek, key)))}</div>
+            </div>;
+          })}
+        </div>
+      </section>
 
       <section aria-label="직원별 예산" className="overflow-x-auto rounded-xl border border-line bg-white">
         <h2 className="border-b border-line px-4 py-3 text-sm font-bold text-ink">{sheetLabel(sheet)} 직원별 예산 (직원 실적관리와 같은 기준)</h2>
@@ -402,92 +405,6 @@ function GoalBody({ sheet, sheets, sales }: { sheet: string; sheets: string[]; s
         )}
       </section>
 
-      <p className="text-xs leading-relaxed text-ink-muted">
-        지표 기준: 후불 = 신규·번이·기변 (UMNP 제외) · 번호이동 · 초스/스초 = 요금제에 &lsquo;초스&rsquo; 또는 &lsquo;스초&rsquo; · 디초/삼초 = 판매보고 &lsquo;디초/삼초 : O&rsquo; ·
-        2ND = AD열 O · 제휴카드 = AE열 O · 동판 = AK열 순동·신동·약동으로 시작 · 리본 = 중고폰&amp;현물 판매에 리본 진행 O (예정·취소·점프만은 X, 원본 없는 과거 판매는 세지 않음). 지표끼리 더하지 않으며,
-        개통 = 판매 행 수입니다. 실력지표제외(F열 O) 판매도 포함합니다. 남은 근무일수·일평균 필요 건수는 가망고객관리의 실제 근무 데이터를 연동한 뒤 표시합니다.
-      </p>
     </div>
-  );
-}
-
-function rateText(goal: number | null, rate: number | null): string {
-  if (goal === null) return "미설정";
-  if (rate === null) return "목표 0건";
-  return `${rate}%`;
-}
-
-function GoalCell({ actual, goal }: { actual: number; goal: number | null }) {
-  const a = achievement(goal, actual);
-  return (
-    <div className="leading-tight">
-      <span className="font-semibold text-ink">{formatNumber(actual)}</span>
-      <span className="text-ink-muted"> / {goal === null ? "미설정" : formatNumber(goal)}</span>
-      {goal !== null && (
-        <span className="block text-xs text-ink-sub">
-          {rateText(a.goal, a.rate)} · 남음 {formatNumber(a.remaining ?? 0)}
-        </span>
-      )}
-    </div>
-  );
-}
-
-function CompareSection({
-  title,
-  rows,
-  current,
-  previous,
-  note,
-}: {
-  title: string;
-  rows: Row[];
-  current: (r: Row) => SheetSale[];
-  previous: (r: Row) => SheetSale[];
-  note?: string;
-}) {
-  return (
-    <section aria-label={title} className="overflow-x-auto rounded-xl border border-line bg-white">
-      <h2 className="border-b border-line px-4 py-3 text-sm font-bold text-ink">{title}</h2>
-      {note && <p className="border-b border-line bg-zinc-50 px-4 py-2 text-xs text-ink-sub">{note}</p>}
-      <table className="w-full min-w-[900px] text-sm tabular-nums">
-        <thead className="bg-zinc-50 text-xs text-ink-sub">
-          <tr>
-            <th scope="col" className="px-3 py-2.5 text-left font-semibold">대상</th>
-            <th scope="col" className="px-3 py-2.5 text-right font-semibold">개통</th>
-            {PRODUCT_METRICS.map((m) => (
-              <th key={m.key} scope="col" className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">{m.label}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-line">
-          {rows.map((row) => {
-            const c: MetricCounts = countMetrics(current(row));
-            const p: MetricCounts = countMetrics(previous(row));
-            return (
-              <tr key={`c-${row.name}`}>
-                <th scope="row" className="px-3 py-2.5 text-left font-semibold whitespace-nowrap text-ink">{row.name}</th>
-                <td className="px-3 py-2.5 text-right whitespace-nowrap"><Delta current={c.sales} previous={p.sales} /></td>
-                {PRODUCT_METRICS.map(({ key }) => (
-                  <td key={key} className="px-3 py-2.5 text-right whitespace-nowrap"><Delta current={c[key]} previous={p[key]} /></td>
-                ))}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </section>
-  );
-}
-
-function Delta({ current, previous }: { current: number; previous: number }) {
-  const diff = current - previous;
-  return (
-    <span>
-      <span className="font-semibold text-ink">{formatNumber(current)}</span>
-      <span className="text-ink-muted"> / {formatNumber(previous)}</span>
-      <span className={`ml-1 text-xs ${diff > 0 ? "text-emerald-700" : diff < 0 ? "text-rose-600" : "text-ink-muted"}`}>
-        {diff > 0 ? `+${diff}` : diff}
-      </span>
-    </span>
   );
 }
