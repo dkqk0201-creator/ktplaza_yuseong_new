@@ -3,8 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useFreshSalesData } from "@/components/sales-data-provider";
 import { SalesDataGate, sheetLabel, sheetToYearMonth } from "@/components/sales-data-status";
-import { EmptyBox } from "@/components/work-ui";
-import { STAFF, activeStaffNames, staffIdForName } from "@/lib/data/staff-list";
+import { activeStaffNames, staffIdForName } from "@/lib/data/staff-list";
 import { formatNumber, todayInKorea } from "@/lib/format";
 import {
   achievement,
@@ -13,12 +12,11 @@ import {
   goalMap,
   parseGoalInput,
   type GoalChange,
-  type GoalHistoryItem,
   type GoalItem,
   type GoalScope,
 } from "@/lib/goals";
 import { previousMonth } from "@/lib/month-sheet";
-import { countMetrics, isProductMetricKey, PRODUCT_METRIC_LABEL } from "@/lib/product-metrics";
+import { countMetrics } from "@/lib/product-metrics";
 import { addDays, budgetTotals, inRange, monthPeriod, weekStart } from "@/lib/sales-analysis";
 import { monthSummary } from "@/lib/wired/calc";
 import type { WiredSale } from "@/lib/wired/types";
@@ -65,7 +63,6 @@ function GoalBody({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
       .filter((date) => date >= period.start && date <= period.end));
   }
   const [goals, setGoals] = useState<GoalItem[] | null>(null);
-  const [history, setHistory] = useState<GoalHistoryItem[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -76,10 +73,9 @@ function GoalBody({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
     setLoadError(null);
     try {
       const r = await fetch(`/api/goals/board?month=${month}`, { cache: "no-store" });
-      const body = (await r.json()) as { ok?: boolean; goals?: GoalItem[]; history?: GoalHistoryItem[]; message?: string };
+      const body = (await r.json()) as { ok?: boolean; goals?: GoalItem[]; message?: string };
       if (body.ok && Array.isArray(body.goals)) {
         setGoals(body.goals);
-        setHistory(Array.isArray(body.history) ? body.history : []);
       } else {
         setLoadError(body.message || "목표를 불러오지 못했습니다.");
       }
@@ -379,32 +375,6 @@ function GoalBody({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
           </tbody>
         </table>
       </section>
-
-      <section aria-label="목표 변경 이력" className="rounded-xl border border-line bg-white">
-        <h2 className="border-b border-line px-4 py-3 text-sm font-bold text-ink">{month} 목표 변경 이력</h2>
-        {history.length === 0 ? (
-          <div className="p-4">
-            <EmptyBox text="변경 이력이 없습니다." />
-          </div>
-        ) : (
-          <ul className="divide-y divide-line text-sm">
-            {history.map((h, i) => (
-              <li key={`${h.at}-${i}`} className="flex flex-wrap gap-x-3 px-4 py-2">
-                <span className="text-ink-muted tabular-nums">{h.at}</span>
-                <span className="font-semibold text-ink">
-                  {h.scope === "store" ? "매장" : (STAFF.find((s) => s.id === h.staffId)?.name ?? h.staffId)} ·{" "}
-                  {isProductMetricKey(h.metric) ? PRODUCT_METRIC_LABEL[h.metric] : h.metric}
-                </span>
-                <span className="text-ink-sub">
-                  {h.before === null ? "미설정" : h.before} → {h.after === null ? "미설정" : h.after}
-                </span>
-                <span className="text-ink-muted">{h.by}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
     </div>
   );
 }
