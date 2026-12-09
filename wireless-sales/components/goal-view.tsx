@@ -269,26 +269,67 @@ function GoalBody({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
           </p>
         )}
         <div className="p-4">
-          <label className="text-sm">조회 대상 <select className="ml-2 rounded border border-line p-2" value={selectedStaff} onChange={(e) => setSelectedStaff(e.target.value)}>
-            <option value="">매장 전체</option>
-            {staffRows.map((person) => <option key={person.name}>{person.name}</option>)}
-          </select></label>
-          {wiredError && <p role="alert" className="mt-2 text-sm text-rose-700">유선 실적을 불러오지 못했습니다.</p>}
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {PLAN_METRICS.map(([key, label]) => {
-              const actual = count(row, key);
-              const goal = valueOf(row, key);
-              const remaining = actual === null ? null : achievement(goal, actual).remaining;
-              return <article key={key} className="rounded-lg border border-line p-4">
-                <h3 className="font-bold">{label}</h3>
-                <dl className="mt-2 grid grid-cols-3 gap-1 text-sm">
-                  <div><dt>월 목표</dt><dd className="mt-1 font-bold">{editing ? input(row, key, `${row.name} ${label} 월 목표`) : show(goal)}</dd></div>
-                  <div><dt>누적 달성</dt><dd className="mt-1 text-lg font-bold">{show(actual)}</dd></div>
-                  <div><dt>잔여</dt><dd className="mt-1 text-lg font-bold text-brand">{show(remaining)}</dd></div>
-                </dl>
-              </article>;
-            })}
-          </div>
+          {wiredError && <p role="alert" className="mb-3 text-sm text-rose-700">유선 실적을 불러오지 못했습니다.</p>}
+          {row.scope === "store" ? (
+            <div className="overflow-x-auto rounded-lg border border-line">
+              <table aria-label="매장·직원별 월 목표와 실적" className="w-full min-w-[740px] text-sm tabular-nums">
+                <thead className="bg-zinc-50">
+                  <tr>
+                    <th scope="col" className="px-3 py-2 text-left">조회 대상</th>
+                    {PLAN_METRICS.map(([key, label]) => <th key={key} scope="col" className="px-2 py-2 text-left">{label}</th>)}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {rows.map((person) => (
+                    <tr key={person.name} className={person.scope === "store" ? "bg-zinc-50" : undefined}>
+                      <th scope="row" className="px-3 py-2 text-left whitespace-nowrap">
+                        {person.scope === "store" ? person.name : (
+                          <button type="button" className="rounded px-1 py-2 font-bold text-brand underline underline-offset-2"
+                            onClick={() => setSelectedStaff(person.name)}>{person.name}</button>
+                        )}
+                      </th>
+                      {PLAN_METRICS.map(([key, label]) => {
+                        const actual = count(person, key);
+                        const goal = valueOf(person, key);
+                        return <td key={key} className="px-2 py-2">
+                          <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-2 gap-y-0.5 whitespace-nowrap text-xs">
+                            <dt className="text-ink-sub">목표</dt>
+                            <dd className="font-semibold">{editing && person.scope === "store" ? input(person, key, `${person.name} ${label} 월 목표`) : show(goal)}</dd>
+                            <dt className="text-ink-sub">달성</dt><dd>{show(actual)}</dd>
+                            <dt className="font-semibold text-brand">잔여</dt>
+                            <dd className="font-bold text-brand">{show(actual === null ? null : achievement(goal, actual).remaining)}</dd>
+                          </dl>
+                        </td>;
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-3">
+                <button type="button" className="rounded border border-line px-3 py-2 text-sm font-semibold"
+                  onClick={() => setSelectedStaff("")}>← 전체 직원</button>
+                <h3 className="font-bold">{row.name} 월 누적</h3>
+              </div>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {PLAN_METRICS.map(([key, label]) => {
+                  const actual = count(row, key);
+                  const goal = valueOf(row, key);
+                  const remaining = actual === null ? null : achievement(goal, actual).remaining;
+                  return <article key={key} className="rounded-lg border border-line p-4">
+                    <h3 className="font-bold">{label}</h3>
+                    <dl className="mt-2 grid grid-cols-3 gap-1 text-sm">
+                      <div><dt>월 목표</dt><dd className="mt-1 font-bold">{editing ? input(row, key, `${row.name} ${label} 월 목표`) : show(goal)}</dd></div>
+                      <div><dt>누적 달성</dt><dd className="mt-1 text-lg font-bold">{show(actual)}</dd></div>
+                      <div><dt>잔여</dt><dd className="mt-1 text-lg font-bold text-brand">{show(remaining)}</dd></div>
+                    </dl>
+                  </article>;
+                })}
+              </div>
+            </>
+          )}
           <p className="mt-3 text-xs text-ink-sub">후불·동판은 개통일, 유선은 접수일 기준 상품 건수입니다. 가망고객·단골·리뷰 등록 실적은 주간 입력을 합산합니다.</p>
         </div>
       </section>
@@ -327,7 +368,7 @@ function GoalBody({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
               ? input(row, weekKey(selectedWeek, key), `${row.name} ${label} 주간 달성`) : <b>{show(count(row, key, selectedWeek))}</b>}</div>
           </div>)}
         </div>
-        {editing && row.scope === "store" && <p className="mt-2 text-xs text-ink-sub">등록 실적은 조회 대상에서 직원을 선택해 입력하세요.</p>}
+        {editing && row.scope === "store" && <p className="mt-2 text-xs text-ink-sub">직원 이름을 누르면 해당 직원의 등록 실적을 입력할 수 있어요.</p>}
       </section>
 
       <section className="rounded-xl border border-line bg-white p-4" aria-label="점장 발행 실적">
