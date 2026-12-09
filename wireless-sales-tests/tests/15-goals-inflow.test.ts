@@ -429,4 +429,6 @@ test("주간 근무일 배분 합계와 월별 근무일·등록·발행 저장"
   const days = [0, 5, 3, 4, 2];
   assert.deepEqual(days.map((_, i) => splitWeeklyGoal(17, days, i)), [0, 6, 4, 5, 2]);
   assert.equal(splitWeeklyGoal(17, [0, 0], 0), null);
+  assert.equal(splitWeeklyGoal(35, [null, 4, null, null, null], 1), null);
+  assert.equal(splitWeeklyGoal(35, [4, 4, 4, 4, 4], 1), 7);
 });
