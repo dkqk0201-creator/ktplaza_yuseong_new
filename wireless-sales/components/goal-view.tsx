@@ -214,11 +214,15 @@ function GoalBody({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
     const entered = subjects.flatMap((person) => indexes.map((i) => valueOf(person, weekKey(i, key)))).filter((n) => n !== null);
     return entered.length ? entered.reduce((sum, n) => sum + n, 0) : null;
   };
-  const workdays = (index: number) => (row.scope === "store" ? staffRows : [row]).reduce((sum, person) => {
-    const mask = valueOf(person, weekKey(index, "work")) ?? 0;
-    return sum + weeks[index].filter((_, day) => (mask & (1 << day)) !== 0).length;
-  }, 0);
-  const weights = weeks.map((_, i) => workdays(i));
+  const scheduleRows = (row.scope === "store" ? staffRows : [row]).filter((person) => person.staffId);
+  const weights = weeks.map((dates, index) => {
+    const workDates = dates.filter((date) => weekStart(addDays(date, 1)) === weekStart(date));
+    if (workDates.length === 0) return 0;
+    const masks = scheduleRows.map((person) => valueOf(person, weekKey(index, "work")));
+    if (masks.some((mask) => mask === null)) return null;
+    return masks.reduce<number>((sum, mask) => sum + dates.filter((_, day) => ((mask ?? 0) & (1 << day)) !== 0).length, 0);
+  });
+  const scheduleComplete = weights.every((weight) => weight !== null);
   const show = (n: number | null) => n === null ? "—" : `${formatNumber(n)}건`;
   const input = (subject: Row, key: GoalMetric, label: string) => (
     <input aria-label={label} inputMode="numeric" value={draft[draftKey(subject, key)] ?? ""}
@@ -343,23 +347,35 @@ function GoalBody({ sheet, sales }: { sheet: string; sales: SheetSale[] }) {
             onClick={() => setSelectedWeek(index)}>{index + 1}주차{days.length > 0 && ` · ${days[0].slice(5)}~${days.at(-1)!.slice(5)}`}</button>)}
         </div>
         <div className="space-y-2">
-          {(row.scope === "store" ? staffRows : [row]).map((person) => {
+          {scheduleRows.map((person) => {
             const key = weekKey(selectedWeek, "work");
             const id = draftKey(person, key);
-            const mask = valueOf(person, key) ?? 0;
+            const savedMask = valueOf(person, key);
+            const mask = savedMask ?? 0;
             return <fieldset key={person.name} className="flex flex-wrap gap-3 rounded border border-line px-3 py-2">
               <legend className="px-1 text-sm font-semibold">{person.name}</legend>
               {week.map((date, day) => weekStart(addDays(date, 1)) !== weekStart(date) ? null : <label key={date} className="flex items-center gap-1 text-sm">
                 <input type="checkbox" checked={Boolean(mask & (1 << day))} disabled={!editing || saving || !person.staffId}
                   onChange={(e) => {
                     const checked = e.target.checked;
-                    setDraft((d) => ({ ...d, [id]: String(checked ? mask | (1 << day) : mask & ~(1 << day)) }));
+                    const nextMask = checked ? mask | (1 << day) : mask & ~(1 << day);
+                    setDraft((d) => ({ ...d, [id]: nextMask ? String(nextMask) : "" }));
                   }} />{date.slice(5)}
               </label>)}
+              {week.some((date) => weekStart(addDays(date, 1)) === weekStart(date)) && (
+                <label className="flex items-center gap-1 text-sm">
+                  <input type="checkbox" checked={savedMask === 0} disabled={!editing || saving || mask !== 0}
+                    onChange={(e) => {
+                      const value = e.target.checked ? "0" : "";
+                      setDraft((d) => ({ ...d, [id]: value }));
+                    }} />근무 없음
+                </label>
+              )}
             </fieldset>;
           })}
         </div>
-        <p className="my-3 text-sm font-semibold">이번 주 근무일 합계 {weights[selectedWeek] ?? 0}일</p>
+        <p className="my-3 text-sm font-semibold">선택 주 근무일 합계 {weights[selectedWeek] === null ? "미입력" : `${weights[selectedWeek]}일`}</p>
+        {!scheduleComplete && <p className="mb-3 text-sm text-amber-800">한 달의 근무일정을 모두 입력하면 주간 목표가 표시됩니다. 출근일이 없는 주는 ‘근무 없음’을 체크하세요.</p>}
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {PLAN_METRICS.map(([key, label]) => <div key={key} className="rounded border border-line p-3 text-sm">
             <h3 className="font-bold">{label}</h3>

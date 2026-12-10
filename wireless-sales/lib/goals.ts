@@ -25,11 +25,13 @@ function isGoalMetric(metric: unknown): metric is GoalMetric {
     /^(wired|prospect|regular|review|week[1-6]_(work|prospect|regular|review|blog|threads|instagram|clip))$/.test(metric));
 }
 
-export function splitWeeklyGoal(goal: number | null, workdays: readonly number[], index: number): number | null {
-  const total = workdays.reduce((sum, days) => sum + days, 0);
-  if (goal === null || total === 0) return null;
-  const prior = workdays.slice(0, index).reduce((sum, days) => sum + days, 0);
-  return Math.round(goal * (prior + workdays[index]) / total) - Math.round(goal * prior / total);
+export function splitWeeklyGoal(goal: number | null, workdays: readonly (number | null)[], index: number): number | null {
+  const current = workdays[index];
+  if (goal === null || current == null || workdays.some((days) => days === null)) return null;
+  const total = workdays.reduce<number>((sum, days) => sum + (days ?? 0), 0);
+  if (total === 0) return null;
+  const prior = workdays.slice(0, index).reduce<number>((sum, days) => sum + (days ?? 0), 0);
+  return Math.round(goal * (prior + current) / total) - Math.round(goal * prior / total);
 }
 
 export type GoalScope = "store" | "staff";
