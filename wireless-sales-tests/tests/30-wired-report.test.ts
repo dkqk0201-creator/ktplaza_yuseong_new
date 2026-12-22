@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { STAFF_NAMES } from "../harness/staff.ts";
-import { WIRED_REPORT_TEMPLATE, assignPlans, parseNameAmount, parseWiredAmount, parseWiredDate, parseWiredItems, parseWiredProducts, parseWiredReports, splitPlans } from "@/lib/wired/report";
+import { WIRED_REPORT_TEMPLATE, editedWiredReport, assignPlans, parseNameAmount, parseWiredAmount, parseWiredDate, parseWiredItems, parseWiredProducts, parseWiredReports, splitPlans } from "@/lib/wired/report";
 import { inScope, isOverdue, openState, saleBudget, sumBudget, wiredStats, dongpanGroup, applyFilter, monthRange, findLikelyDuplicate } from "@/lib/wired/calc";
 import type { WiredSale } from "@/lib/wired/types";
 
@@ -219,4 +219,21 @@ test("11) 요금제는 상품명 순서대로 짝지음 — 개수가 다르면 
   const bad = parseWiredReports(report({ 상품명: "인터넷+TV", 요금제: "기가 결합" }), TODAY, STAFF_NAMES)[0];
   assert.ok(bad.errors.some((e) => e.startsWith("요금제 확인 필요")), "인터넷+TV 에 요금제 1개 → 등록 전 확인");
   assert.ok(!bad.errors.some((e) => e.startsWith("상품명")), "상품이 여러 개인 것 자체는 오류 아님");
+});
+
+test("고객혜택 KOS제외 별칭 및 카드 수정은 보고 1건의 원래 상품·금액을 보존하고 다시 검증한다", () => {
+  const original = report({ 고객혜택: "14만원", "확보금액(KOS제외)": "15만원", "그외(스팟제외)": "", "충청정책(스팟)": "" }).replace("고객혜택:", "고객혜택(KOS제외):");
+  const r = parseWiredReports(original, TODAY, STAFF_NAMES)[0];
+  assert.equal(r.fields.benefit, 140000);
+  assert.equal(r.fields.kos, 150000);
+  assert.equal(r.fields.kos + r.fields.other + r.fields.spot - r.fields.benefit, 10000);
+  const edited = editedWiredReport({ ...r.editValues, benefit: "13만원", memo: "첫 줄\n고객명: 메모 안의 문구" }, r.index, TODAY, STAFF_NAMES);
+  assert.deepEqual(edited.errors, []);
+  assert.equal(edited.fields.benefit, 130000);
+  assert.equal(edited.fields.kos + edited.fields.other + edited.fields.spot - edited.fields.benefit, 20000);
+  assert.deepEqual(edited.fields.products, r.fields.products);
+  assert.deepEqual(edited.fields.plans, r.fields.plans);
+  assert.equal(edited.fields.memo, "첫 줄\n고객명: 메모 안의 문구");
+  assert.equal(r.fields.benefit, 140000);
+  assert.ok(editedWiredReport({ ...r.editValues, benefit: "잘못된 금액" }, 1, TODAY, STAFF_NAMES).errors.length);
 });

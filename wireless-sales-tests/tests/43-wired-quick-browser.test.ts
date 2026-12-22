@@ -237,3 +237,30 @@ test("유선 간편등록: 통신 실패 뒤 검증 거부가 와도 기존 미�
   await ui.reset(1);
   assert.deepEqual(ui.calls.slice(1), [ui.calls[0], ui.calls[0]]);
 });
+
+test("유선 간편등록: 카드에서 고객혜택을 수정·취소하고 수정된 금액만 등록한다", async (t) => {
+  const ui = await screen(t);
+  const text = await ui.prepare(report(1) + "\n고객혜택(KOS제외): 14만원\n확보금액(KOS제외): 15만원", report(2));
+  const first = ui.cards.first();
+  await first.getByText("−140,000원", { exact: true }).waitFor();
+  await first.getByRole("button", { name: "분석 내용 수정" }).click();
+  const edit = first.getByRole("region", { name: "분석 내용 수정" });
+  const benefit = edit.getByRole("textbox", { name: "고객혜택", exact: true });
+  await benefit.fill("잘못된 금액");
+  assert.ok(await ui.register(0).isDisabled());
+  await edit.getByRole("button", { name: "수정 반영" }).click();
+  await edit.getByRole("alert").waitFor();
+  await edit.getByRole("button", { name: "수정 취소" }).click();
+  await first.getByText("−140,000원", { exact: true }).waitFor();
+  await first.getByRole("button", { name: "분석 내용 수정" }).click();
+  await benefit.fill("130000");
+  await edit.getByRole("button", { name: "수정 반영" }).click();
+  await first.getByText("−130,000원", { exact: true }).waitFor();
+  assert.match(await first.innerText(), /\+20,000원/);
+  assert.equal(await ui.input.inputValue(), text);
+  assert.equal(ui.calls.length, 0);
+  await ui.register(2).click();
+  await ui.reset(2);
+  assert.equal((ui.calls[0][0].sale as { benefit?: number }).benefit, 130000);
+  assert.equal((ui.calls[0][1].sale as { benefit?: number }).benefit, 0);
+});

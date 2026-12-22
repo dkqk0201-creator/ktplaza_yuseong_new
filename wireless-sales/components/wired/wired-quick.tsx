@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { copyText } from "@/components/copy-text";
 import { newRequestId, registerWiredSales, type RegisterResult } from "@/lib/wired/api";
 import { monthLabel, findLikelyDuplicate } from "@/lib/wired/calc";
-import { WIRED_REPORT_TEMPLATE, parseWiredReports, type WiredReport } from "@/lib/wired/report";
+import { WIRED_REPORT_TEMPLATE, WIRED_EDIT_FIELDS, editedWiredReport, parseWiredReports, type WiredEditValues, type WiredReport } from "@/lib/wired/report";
 import { SALE_TYPES, isSaleType, lineSaleType, splitPolicyNames, wiredInputError, type SaleType, type WiredSale } from "@/lib/wired/types";
 import { loadWiredSales, putWiredSale, useWiredSales } from "@/components/wired/use-wired-sales";
 import { PolicyNames, SaleTypeBadge, lineText, signedWon, won } from "@/components/wired/wired-common";
@@ -148,7 +148,7 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
         <textarea
           ref={inputRef}
           aria-label="유선 판매보고 내용"
-          readOnly={busy || sourceLocked}
+          readOnly={busy || sourceLocked || !!editingId}
           value={text}
           onChange={(e) => { setText(e.target.value); setSuccessCount(0); }}
           rows={12}
@@ -156,7 +156,7 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
           className="mt-2 w-full rounded-lg border border-line p-3 text-sm leading-relaxed"
         />
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button type="button" onClick={analyze} disabled={busy || sourceLocked || !text.trim()} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+          <button type="button" onClick={analyze} disabled={busy || sourceLocked || !!editingId || !text.trim()} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
             판매내용 분석하기
           </button>
           <span className="text-xs text-ink-muted">
@@ -207,6 +207,19 @@ export function WiredQuick({ today, staffNames }: { today: string; staffNames: s
               staffNames={staffNames}
               existing={sales ?? []}
               onEditing={(editing) => setEditingId(editing ? c.requestId : null)}
+              onEdit={!c.result && !needsAnalysis && (!editingId || editingId === c.requestId) ? (values) => {
+                const report = editedWiredReport(values, c.report.index, today, staffNames);
+                if (report.errors.length) return report.errors.join(" · ");
+                const fields = report.fields;
+                const protectedSales = cards.filter((other) => other !== c && (other.result?.ok || isUnconfirmed(other))).map((other) => finalOf(other).fields);
+                if (findLikelyDuplicate(protectedSales, fields.line, fields.receivedAt, fields.products)) return "이미 등록했거나 저장 여부를 확인 중인 판매와 일치합니다.";
+                const duplicate = findLikelyDuplicate(sales ?? [], fields.line, fields.receivedAt, fields.products);
+                setCards(cards.map((other) => other === c ? {
+                  ...c, report, seller: fields.seller, saleType: fields.saleType,
+                  include: !duplicate && (c.include || finalOf(c).errors.length > 0),
+                } : other));
+                return null;
+              } : undefined}
               onCorrect={sourceLocked && c.result?.notSaved && (!editingId || editingId === c.requestId) ? (source) => {
                 const [report, extra] = parseWiredReports(source, today, staffNames);
                 if (!report || extra) return "실패한 판매 보고 1건을 입력해 주세요.";
@@ -245,6 +258,7 @@ function PreviewCard({
   existing,
   onChange,
   onCorrect,
+  onEdit,
   onEditing,
 }: {
   card: Card;
@@ -253,9 +267,12 @@ function PreviewCard({
   existing: readonly WiredSale[];
   onChange: (c: Card) => void;
   onCorrect?: (source: string) => string | null;
+  onEdit?: (values: WiredEditValues) => string | null;
   onEditing: (editing: boolean) => void;
 }) {
   const f = final.fields;
+  const [draft, setDraft] = useState<WiredEditValues | null>(null);
+  const [draftError, setDraftError] = useState<string | null>(null);
   const [correction, setCorrection] = useState<string | null>(null);
   const [correctionError, setCorrectionError] = useState<string | null>(null);
   const done = card.result?.ok;
@@ -288,8 +305,41 @@ function PreviewCard({
             <Link href={`/wired/budget?month=${card.result!.sale.receivedAt.slice(0, 7)}`} className="ml-1 font-semibold text-brand underline">예산관리</Link>
           </span>
         )}
+        {onEdit && !draft && (
+          <button type="button" className="ml-auto rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-brand" onClick={() => {
+            setDraft({ ...card.report.editValues, ...(card.seller ? { seller: card.seller } : {}), ...(card.saleType ? { saleType: card.saleType } : {}) });
+            setDraftError(null);
+            onEditing(true);
+          }}>분석 내용 수정</button>
+        )}
         {card.result && !card.result.ok && <span className="text-xs font-semibold text-rose-600">등록 실패: {card.result.message}</span>}
       </div>
+      {draft && onEdit && (
+        <section aria-label="분석 내용 수정" className="mt-3 space-y-3 rounded-lg border border-brand/40 p-3">
+          <p className="text-xs text-ink-sub">필요한 항목만 고친 뒤 수정 반영을 누르세요. 아직 등록되지 않습니다.</p>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {WIRED_EDIT_FIELDS.map(([key, label]) => (
+              <label key={key} className={`min-w-0 text-xs font-semibold text-ink-sub ${key === "memo" ? "sm:col-span-2 lg:col-span-3" : ""}`}>
+                {label}
+                {key === "memo" ? (
+                  <textarea aria-label={label} rows={3} className="mt-1 w-full rounded-lg border border-line p-2 text-sm" value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
+                ) : (
+                  <input aria-label={label} className="mt-1 h-9 w-full rounded-lg border border-line px-2 text-sm" value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
+                )}
+              </label>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white" onClick={() => {
+              const error = onEdit(draft);
+              setDraftError(error);
+              if (!error) { setDraft(null); onEditing(false); }
+            }}>수정 반영</button>
+            <button type="button" className="rounded-lg border border-line px-3 py-1.5 text-sm" onClick={() => { setDraft(null); setDraftError(null); onEditing(false); }}>수정 취소</button>
+          </div>
+          {draftError && <p role="alert" className="text-sm text-rose-600">{draftError}</p>}
+        </section>
+      )}
       {onCorrect && (
         correction === null ? (
           <button type="button" className="mt-2 text-sm font-semibold text-brand underline" onClick={() => { setCorrection(card.report.source); onEditing(true); }}>
