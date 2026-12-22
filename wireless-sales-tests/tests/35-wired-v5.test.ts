@@ -15,7 +15,7 @@ import { POST as spotPOST } from "@/app/api/wired/spot/route";
 import { GET as historyGET } from "@/app/api/wired/history/route";
 import { calculateBudget } from "@/lib/budget";
 import { parseWiredReports } from "@/lib/wired/report";
-import { applyFilter, monthRange, saleBudget, spotGroups, sumBudget, unitsOf, wiredStats } from "@/lib/wired/calc";
+import { applyFilter, monthRange, saleBudget, spotGroups, sumBudget, unitsOf, wiredStats, dongpanTotals } from "@/lib/wired/calc";
 import type { WiredDeletedSale, WiredSale } from "@/lib/wired/types";
 
 const S = STAFF_NAMES[0];
@@ -320,4 +320,20 @@ test("권한: 로그인 없이 수정·삭제·복구 API 거부", async () => {
   const res = await editPOST(new Request("http://localhost/api/wired/edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "delete", requestId: rid(), id: s.id, version: 1, reason: "x" }) }));
   assert.ok(res.status === 401 || res.status === 403, String(res.status));
   assert.equal((await getSales()).length, 1);
+});
+
+test("동판 건수 등록·조회·수정: 기존 동판 열 사용, 상품 ID·예산·무선 데이터 보존", async () => {
+  const e = await env();
+  const s = await add({ 동판: "약동", 동판건수: "2" });
+  assert.equal(s.dongpan, "약동 2건");
+  assert.equal((await getSales())[0].dongpan, "약동 2건");
+  assert.equal(dongpanTotals(await getSales()).약동.count, 2);
+  const res = await edit(body(s, { sale: { dongpan: "신동 4건" } }));
+  assert.equal(res.status, 200, JSON.stringify(res));
+  const fresh = (await getSales()).find(x => x.id === s.id)!;
+  assert.equal(fresh.dongpan, "신동 4건");
+  assert.equal(dongpanTotals(await getSales()).신동.count, 4);
+  assert.deepEqual(fresh.lines.map(x => x.id), s.lines.map(x => x.id));
+  assert.deepEqual(saleBudget(fresh), saleBudget(s));
+  assert.equal(JSON.stringify(e.ss.month().rows), e.wirelessBefore);
 });

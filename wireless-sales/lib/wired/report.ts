@@ -1,4 +1,4 @@
-import { type SaleType, type WiredProduct, type WiredSaleInput, isValidDate, joinPolicyNames, splitPolicyNames, wiredInputError } from "@/lib/wired/types";
+import { type SaleType, type WiredProduct, type WiredSaleInput, dongpanInput, decodeDongpan, isValidDate, joinPolicyNames, splitPolicyNames, wiredInputError } from "@/lib/wired/types";
 
 /*
  * 유선 카톡 판매보고 → 등록값 (화면 분석·서버 재검증 공통, 저장하지 않음).
@@ -41,12 +41,13 @@ export const WIRED_REPORT_TEMPLATE = [
   "그외(스팟제외):",
   "그외 정책명:",
   "동판: 순동 / 신동 / 약동",
+  "동판건수:",
   "점장관리:",
 ].join("\n");
 
 type Key =
   | "saleType" | "otherNames" | "customer" | "line" | "seller" | "products" | "receivedAt" | "scheduledAt" | "plan" | "benefit" | "benefitNo"
-  | "kos" | "other" | "spot" | "dongpan" | "memo";
+  | "kos" | "other" | "spot" | "dongpan" | "dongpanCount" | "memo";
 
 /** 띄어쓰기·대소문자를 없앤 라벨 → 칸 (긴 것부터 맞춤: 고객혜택번호 ≠ 고객혜택) */
 const LABELS: [string, Key][] = [
@@ -72,6 +73,11 @@ const LABELS: [string, Key][] = [
   ["개통예정일", "scheduledAt"],
   ["개통일", "scheduledAt"],
   ["요금제", "plan"],
+  ["동판건수", "dongpanCount"],
+  ["동판갯수", "dongpanCount"],
+  ["동판개수", "dongpanCount"],
+  ["동판수량", "dongpanCount"],
+  ["동판종류", "dongpan"],
   ["동판", "dongpan"],
   ["점장관리", "memo"],
 ];
@@ -82,7 +88,7 @@ export const WIRED_EDIT_FIELDS = [
   ["products", "상품명"], ["receivedAt", "접수일"], ["scheduledAt", "개통일"], ["plan", "요금제"],
   ["kos", "확보금액(KOS제외)"], ["other", "그외(스팟제외)"], ["otherNames", "그외 정책명"],
   ["benefit", "고객혜택"], ["benefitNo", "고객혜택번호"], ["spot", "충청정책(스팟)"],
-  ["dongpan", "동판"], ["memo", "점장관리"],
+  ["dongpan", "동판 종류"], ["dongpanCount", "동판 건수"], ["memo", "점장관리"],
 ] as const satisfies readonly (readonly [Key, string])[];
 export type WiredEditValues = Record<Key, string>;
 
@@ -384,8 +390,12 @@ function parseOne(lines: string[], index: number, today: string, staff: readonly
   if (planned.error) errors.push(`요금제 확인 필요: ${planned.error}`);
 
   const seller = matchSeller(get("seller"), staff);
-  const dongpan = get("dongpan");
-  if (dongpan && !["순동", "신동", "약동"].includes(dongpan)) warnings.push(`동판 '${dongpan}' 은(는) 순동·신동·약동이 아니어서 그대로 저장하고 실적에서 '기타'로 셉니다.`);
+  const dong = dongpanInput(get("dongpan"), get("dongpanCount"));
+  const dongpan = dong.value;
+  const decoded = decodeDongpan(dongpan);
+  if (dong.error) errors.push(dong.error);
+  else if (decoded.type && decoded.count === null) warnings.push("동판 건수 미입력 — 건수 합계에서 제외됩니다. 분석 내용 수정에서 입력할 수 있습니다.");
+  else if (dongpan && !decoded.type) warnings.push(`동판 '${dongpan}' 은(는) 순동·신동·약동이 아니어서 그대로 저장하고 실적에서 '기타'로 셉니다.`);
 
   const fields: WiredSaleInput = {
     saleType: saleType ?? "순신규",
@@ -415,7 +425,7 @@ function parseOne(lines: string[], index: number, today: string, staff: readonly
     if (e) errors.push(e);
   }
   if (products.length > 0 && !get("plan")) warnings.push("요금제가 비어 있습니다.");
-  return { editValues: Object.fromEntries(WIRED_EDIT_FIELDS.map(([k]) => [k, k === "memo" ? memo : get(k)])) as WiredEditValues, source: lines.join("\n").trim(), index, fields, errors, warnings, sellerUnknown: !!get("seller") && seller.unknown, saleTypeUnknown: !saleType, planError: planned.error, otherNameMissing };
+  return { editValues: Object.fromEntries(WIRED_EDIT_FIELDS.map(([k]) => [k, k === "memo" ? memo : !dong.error && decoded.type && k === "dongpan" ? decoded.type : !dong.error && decoded.type && k === "dongpanCount" ? String(decoded.count ?? "") : get(k)])) as WiredEditValues, source: lines.join("\n").trim(), index, fields, errors, warnings, sellerUnknown: !!get("seller") && seller.unknown, saleTypeUnknown: !saleType, planError: planned.error, otherNameMissing };
 }
 
 function trimBlankLines(lines: string[]): string {

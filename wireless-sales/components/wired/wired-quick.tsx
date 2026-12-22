@@ -6,7 +6,7 @@ import { copyText } from "@/components/copy-text";
 import { newRequestId, registerWiredSales, type RegisterResult } from "@/lib/wired/api";
 import { monthLabel, findLikelyDuplicate } from "@/lib/wired/calc";
 import { WIRED_REPORT_TEMPLATE, WIRED_EDIT_FIELDS, editedWiredReport, parseWiredReports, type WiredEditValues, type WiredReport } from "@/lib/wired/report";
-import { SALE_TYPES, isSaleType, lineSaleType, splitPolicyNames, wiredInputError, type SaleType, type WiredSale } from "@/lib/wired/types";
+import { SALE_TYPES, dongpanDisplay, isSaleType, lineSaleType, splitPolicyNames, wiredInputError, type SaleType, type WiredSale } from "@/lib/wired/types";
 import { loadWiredSales, putWiredSale, useWiredSales } from "@/components/wired/use-wired-sales";
 import { PolicyNames, SaleTypeBadge, lineText, signedWon, won } from "@/components/wired/wired-common";
 
@@ -324,7 +324,7 @@ function PreviewCard({
                 {key === "memo" ? (
                   <textarea aria-label={label} rows={3} className="mt-1 w-full rounded-lg border border-line p-2 text-sm" value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
                 ) : (
-                  <input aria-label={label} className="mt-1 h-9 w-full rounded-lg border border-line px-2 text-sm" value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
+                  <input aria-label={label} inputMode={key === "dongpanCount" ? "numeric" : undefined} className="mt-1 h-9 w-full rounded-lg border border-line px-2 text-sm" value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
                 )}
               </label>
             ))}
@@ -418,7 +418,7 @@ function PreviewCard({
           )}
           {row("접수일", f.receivedAt ? <span>{f.receivedAt} <span className="text-[11px] font-semibold text-ink-sub">(접수월 {monthLabel(f.receivedAt.slice(0, 7))})</span></span> : blank)}
           {row("개통 예정일", f.scheduledAt || blank)}
-          {row("동판", f.dongpan || blank)}
+          {row("동판", dongpanDisplay(f.dongpan) || blank)}
         </dl>
         <dl className="text-sm">
           {row("확보(KOS제외)", <span className="tabular-nums text-emerald-700">+{won(f.kos)}</span>)}

@@ -22,7 +22,7 @@ import {
   type WiredFilter,
 } from "@/lib/wired/calc";
 import { splitPlans, parseWiredAmount } from "@/lib/wired/report";
-import { SALE_TYPES, WIRED_PRODUCTS, joinPolicyNames, splitPolicyNames, type MemoStatus, type SaleType, type WiredHistoryEntry, type WiredProduct, type WiredSale } from "@/lib/wired/types";
+import { SALE_TYPES, WIRED_PRODUCTS, dongpanDisplay, joinPolicyNames, splitPolicyNames, type MemoStatus, type SaleType, type WiredHistoryEntry, type WiredProduct, type WiredSale } from "@/lib/wired/types";
 import { putWiredSale, useWiredSales } from "@/components/wired/use-wired-sales";
 import { SaleDeletePanel, SaleEditPanel } from "@/components/wired/wired-edit";
 
@@ -360,7 +360,7 @@ export function SaleDetailDialog({ sale, today, onClose, numbers }: { sale: Wire
           <ProductBadges products={sale.products} />
           <OpenBadge sale={sale} today={today} />
           {sale.memo.trim() && <MemoBadge status={sale.memoStatus} />}
-          {sale.dongpan && <span className="rounded bg-violet-50 px-1.5 py-0.5 text-xs font-semibold text-violet-800 ring-1 ring-violet-200">동판 {sale.dongpan}</span>}
+          {sale.dongpan && <span className="rounded bg-violet-50 px-1.5 py-0.5 text-xs font-semibold text-violet-800 ring-1 ring-violet-200">동판 {dongpanDisplay(sale.dongpan)}</span>}
         </div>
         {units[0]?.line && (
           <section aria-label="상품별 판매" className="mt-4 overflow-x-auto rounded-xl border border-line">
