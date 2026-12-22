@@ -15,6 +15,34 @@ export const WIRED_PRODUCTS = ["인터넷", "TV", "추가TV", "GTT"] as const;
 export type WiredProduct = (typeof WIRED_PRODUCTS)[number];
 
 export const WIRED_DONGPAN = ["순동", "신동", "약동"] as const;
+export type WiredDongpan = (typeof WIRED_DONGPAN)[number];
+
+/** 기존 동판 열을 유지. 종류만 있던 과거 기록은 수량을 추정하지 않는다. */
+export function decodeDongpan(raw: string): { type: WiredDongpan | null; count: number | null } {
+  const m = raw.trim().match(/^(순동|신동|약동)\s*(?:(\d+)\s*(?:건|회선)?)?$/);
+  if (!m) return { type: null, count: null };
+  const n = m[2] ? Number(m[2]) : null;
+  return { type: m[1] as WiredDongpan, count: n !== null && Number.isSafeInteger(n) && n > 0 && n <= 9999 ? n : null };
+}
+
+export function dongpanInput(raw: string, quantity: string): { value: string; error: string | null } {
+  const v = raw.trim(), q = quantity.trim();
+  const d = decodeDongpan(v);
+  const m = q.match(/^(\d+)\s*(?:건|회선)?$/);
+  const n = m ? Number(m[1]) : 0;
+  if (q && (!m || !Number.isSafeInteger(n) || n < 1 || n > 9999)) return { value: v, error: "동판 건수는 1~9999 사이의 정수로 입력해 주세요." };
+  if (q && !d.type) return { value: v, error: "동판 건수를 입력하려면 순동·신동·약동 중 종류를 선택해 주세요." };
+  if (d.type && d.count === null && v !== d.type) return { value: v, error: "동판 건수를 확인해 주세요." };
+  if (q && d.count !== null && d.count !== n) return { value: v, error: "동판에 적힌 건수와 동판 건수가 다릅니다." };
+  if (!d.type) return { value: v, error: null };
+  const count = q ? n : d.count;
+  return { value: count === null ? d.type : `${d.type} ${count}건`, error: null };
+}
+
+export function dongpanDisplay(raw: string): string {
+  const d = decodeDongpan(raw);
+  return d.type ? `${d.type} ${d.count === null ? "(건수 미입력)" : d.count + "건"}` : raw.trim();
+}
 
 export const MEMO_STATUSES = ["미확인", "확인", "처리완료"] as const;
 export type MemoStatus = (typeof MEMO_STATUSES)[number];

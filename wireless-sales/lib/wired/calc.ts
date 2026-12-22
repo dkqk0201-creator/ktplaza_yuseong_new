@@ -1,4 +1,4 @@
-import { SALE_TYPES, WIRED_DONGPAN, WIRED_PRODUCTS, isOpenTarget, needsGttRetype, type SaleType, type WiredLine, type WiredProduct, type WiredSale } from "@/lib/wired/types";
+import { SALE_TYPES, WIRED_DONGPAN, WIRED_PRODUCTS, decodeDongpan, isOpenTarget, needsGttRetype, type SaleType, type WiredLine, type WiredProduct, type WiredSale } from "@/lib/wired/types";
 
 /*
  * 유선 예산·개통 상태·실적 계산 (화면 공통, 저장하지 않음).
@@ -264,7 +264,19 @@ export type DongpanGroup = (typeof DONGPAN_GROUPS)[number];
 export function dongpanGroup(v: string): DongpanGroup {
   const t = v.trim();
   if (!t) return "미입력";
-  return (WIRED_DONGPAN as readonly string[]).includes(t) ? (t as DongpanGroup) : "기타";
+  return decodeDongpan(t).type ?? "기타";
+}
+
+/** 동판 수량은 접수별 1회만 합산. 종류만 있는 접수는 별도 미입력 수로 표시. */
+export function dongpanTotals(sales: readonly Pick<WiredSale, "dongpan">[]) {
+  const out = { 순동: { count: 0, missing: 0 }, 신동: { count: 0, missing: 0 }, 약동: { count: 0, missing: 0 } };
+  for (const sale of sales) {
+    const d = decodeDongpan(sale.dongpan);
+    if (!d.type) continue;
+    if (d.count === null) out[d.type].missing++;
+    else out[d.type].count += d.count;
+  }
+  return out;
 }
 
 export const SALE_TYPE_GROUPS = [...SALE_TYPES, "미지정"] as const;

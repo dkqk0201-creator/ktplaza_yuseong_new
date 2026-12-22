@@ -8,6 +8,8 @@ import { parseWiredAmount } from "@/lib/wired/report";
 import {
   SALE_TYPES,
   WIRED_DONGPAN,
+  decodeDongpan,
+  dongpanInput,
   WIRED_PRODUCTS,
   isOpenTarget,
   isValidDate,
@@ -59,10 +61,11 @@ const ACTION_LABEL: Record<string, string> = { keep: "그대로", plan: "요금�
 /* ── 판매 수정 ── */
 export function SaleEditPanel({ sale, onDone, onCancel }: { sale: WiredSale; onDone: (message: string) => void; onCancel: () => void }) {
   const legacy = sale.lines.length === 0;
+  const originalDongpan = decodeDongpan(sale.dongpan);
   const [f, setF] = useState({
     customer: sale.customer, line: sale.line, seller: sale.seller, receivedAt: sale.receivedAt, scheduledAt: sale.scheduledAt,
     saleType: sale.saleType, benefit: String(sale.benefit), benefitNo: sale.benefitNo, kos: String(sale.kos), other: String(sale.other),
-    otherName: sale.otherName, dongpan: sale.dongpan, memo: sale.memo,
+    otherName: sale.otherName, dongpan: originalDongpan.type ?? sale.dongpan, dongpanCount: String(originalDongpan.count ?? ""), memo: sale.memo,
   });
   const [items, setItems] = useState<Item[]>(() => initItems(sale));
   const [addProduct, setAddProduct] = useState<WiredProduct>("인터넷");
@@ -91,7 +94,7 @@ export function SaleEditPanel({ sale, onDone, onCancel }: { sale: WiredSale; onD
         customer: f.customer.trim(), line: f.line.trim(), seller: f.seller, receivedAt: f.receivedAt, scheduledAt: f.scheduledAt,
         products: items.map((i) => i.product), plans: items.map((i) => i.plan.trim()), plan: legacy ? sale.plan : items.map((i) => i.plan.trim()).join(", "),
         benefit: nums.benefit ?? -1, benefitNo: f.benefitNo.trim(), kos: nums.kos ?? -1, other: nums.other ?? -1,
-        otherName: joinPolicyNames(splitPolicyNames(f.otherName)), spotNo: sale.spotNo, spot: sale.spot, dongpan: f.dongpan.trim(), memo: f.memo,
+        otherName: joinPolicyNames(splitPolicyNames(f.otherName)), spotNo: sale.spotNo, spot: sale.spot, dongpan: dongpanInput(f.dongpan, f.dongpanCount).value, memo: f.memo,
       },
     };
   }
@@ -101,6 +104,8 @@ export function SaleEditPanel({ sale, onDone, onCancel }: { sale: WiredSale; onD
     if (!isValidDate(f.receivedAt) || !isValidDate(f.scheduledAt)) return "접수일·개통 예정일을 확인해 주세요.";
     if (f.scheduledAt < f.receivedAt) return "개통 예정일이 접수일보다 앞섭니다.";
     if (Object.values(nums).some((v) => v === null)) return "금액을 읽지 못한 칸이 있습니다 (예: 100000 · 10만).";
+    const dongpanError = dongpanInput(f.dongpan, f.dongpanCount).error;
+    if (dongpanError) return dongpanError;
     if (items.length === 0) return "상품이 하나 이상 있어야 합니다.";
     return null;
   }
@@ -204,11 +209,14 @@ export function SaleEditPanel({ sale, onDone, onCancel }: { sale: WiredSale; onD
             <label className="text-xs font-semibold text-ink-sub">고객혜택번호<input aria-label="고객혜택번호" className={field} value={f.benefitNo} onChange={set("benefitNo")} /></label>
             <label className="col-span-2 text-xs font-semibold text-ink-sub">그외 정책명 (여러 개는 쉼표로)<input aria-label="그외 정책명" className={field} value={f.otherName} onChange={set("otherName")} placeholder="정책A, 정책B" /></label>
             <label className="text-xs font-semibold text-ink-sub">동판
-              <select aria-label="동판" className={field} value={f.dongpan} onChange={set("dongpan")}>
+              <select aria-label="동판" className={field} value={f.dongpan} onChange={(e) => setF({ ...f, dongpan: e.target.value, dongpanCount: e.target.value ? f.dongpanCount : "" })}>
                 <option value="">없음</option>
                 {WIRED_DONGPAN.map((d) => <option key={d} value={d}>{d}</option>)}
                 {f.dongpan && !(WIRED_DONGPAN as readonly string[]).includes(f.dongpan) && <option value={f.dongpan}>{f.dongpan}</option>}
               </select>
+            </label>
+            <label className="text-xs font-semibold text-ink-sub">동판 건수
+              <input aria-label="동판 건수" inputMode="numeric" className={field} value={f.dongpanCount} onChange={set("dongpanCount")} placeholder="예: 2" disabled={!f.dongpan} />
             </label>
           </div>
           <label className="mt-2 block text-xs font-semibold text-ink-sub">점장관리 메모<textarea aria-label="점장관리 메모" rows={2} className="mt-0.5 w-full rounded-lg border border-line px-2 py-1 text-sm" value={f.memo} onChange={set("memo")} /></label>

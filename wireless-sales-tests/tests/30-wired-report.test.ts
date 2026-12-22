@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { STAFF_NAMES } from "../harness/staff.ts";
 import { WIRED_REPORT_TEMPLATE, editedWiredReport, assignPlans, parseNameAmount, parseWiredAmount, parseWiredDate, parseWiredItems, parseWiredProducts, parseWiredReports, splitPlans } from "@/lib/wired/report";
-import { inScope, isOverdue, openState, saleBudget, sumBudget, wiredStats, dongpanGroup, applyFilter, monthRange, findLikelyDuplicate } from "@/lib/wired/calc";
+import { inScope, isOverdue, openState, saleBudget, sumBudget, wiredStats, dongpanGroup, dongpanTotals, applyFilter, monthRange, findLikelyDuplicate } from "@/lib/wired/calc";
 import type { WiredSale } from "@/lib/wired/types";
 
 const TODAY = "2026-11-29";
@@ -236,4 +236,34 @@ test("고객혜택 KOS제외 별칭 및 카드 수정은 보고 1건의 원래 �
   assert.equal(edited.fields.memo, "첫 줄\n고객명: 메모 안의 문구");
   assert.equal(r.fields.benefit, 140000);
   assert.ok(editedWiredReport({ ...r.editValues, benefit: "잘못된 금액" }, 1, TODAY, STAFF_NAMES).errors.length);
+});
+
+test("동판 건수: 별도 칸·붙여 쓴 값·편집·기존 수량 미입력·오류", () => {
+  for (const o of [{ 동판: "신동", 동판건수: "2" }, { 동판: "신동2건" }, { 동판: "신동", "동판 갯수": "2회선" }]) {
+    const [r] = parseWiredReports(report(o as Record<string, string>), TODAY, STAFF_NAMES);
+    assert.deepEqual(r.errors, []);
+    assert.equal(r.fields.dongpan, "신동 2건");
+    assert.equal(r.editValues.dongpan, "신동");
+    assert.equal(r.editValues.dongpanCount, "2");
+    const edited = editedWiredReport({ ...r.editValues, dongpan: "약동", dongpanCount: "3" }, 1, TODAY, STAFF_NAMES);
+    assert.deepEqual(edited.errors, []);
+    assert.equal(edited.fields.dongpan, "약동 3건");
+  }
+  const [legacy] = parseWiredReports(report(), TODAY, STAFF_NAMES);
+  assert.equal(legacy.fields.dongpan, "신동");
+  assert.ok(legacy.warnings.some(w => w.includes("건수 미입력")));
+  for (const o of [{ 동판건수: "0" }, { 동판건수: "-2" }, { 동판건수: "1.5" }, { 동판: "", 동판건수: "2" }, { 동판: "신동 2건", 동판건수: "3" }]) {
+    assert.ok(parseWiredReports(report(o as Record<string, string>), TODAY, STAFF_NAMES)[0].errors.length, JSON.stringify(o));
+  }
+});
+test("동판 합계: 상품 수와 무관하게 접수별 한 번·과거 수량 미입력 별도", () => {
+  const rows = [
+    sale({ dongpan: "순동 2건", products: ["인터넷", "TV", "GTT"] }),
+    sale({ dongpan: "순동 3건" }), sale({ dongpan: "순동" }),
+    sale({ dongpan: "약동 4건" }), sale({ dongpan: "신동 1건" }),
+    sale({ dongpan: "" }), sale({ dongpan: "기타" })
+  ];
+  assert.deepEqual(dongpanTotals(rows), { 순동: { count: 5, missing: 1 }, 약동: { count: 4, missing: 0 }, 신동: { count: 1, missing: 0 } });
+  assert.equal(dongpanGroup("순동 2건"), "순동");
+  assert.equal(wiredStats(rows).byDongpan.find(x => x.group === "순동")?.row.received, 3);
 });

@@ -1,8 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { activeLineNumbers, applyFilter, dataMonths, isMixedSale, monthLabel, monthOptions, monthSummary, retypeLines, saleBudget, shiftMonth } from "@/lib/wired/calc";
-import { SALE_TYPES, WIRED_PRODUCTS, type SaleType, type WiredProduct, type WiredSale } from "@/lib/wired/types";
+import { activeLineNumbers, applyFilter, dataMonths, dongpanTotals, isMixedSale, monthLabel, monthOptions, monthSummary, retypeLines, saleBudget, shiftMonth } from "@/lib/wired/calc";
+import { SALE_TYPES, WIRED_PRODUCTS, dongpanDisplay, type SaleType, type WiredProduct, type WiredSale } from "@/lib/wired/types";
 import { EmptyBox } from "@/components/work-ui";
 import { useWiredSales } from "@/components/wired/use-wired-sales";
 import { IncompleteOpsBanner } from "@/components/wired/wired-edit";
@@ -39,6 +39,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
   }, [sales, p.filter, q]);
   const detail = openId ? sales.find((s) => s.id === openId) : undefined;
   const sum = monthSummary(rows, p.filter.saleType);
+  const dong = dongpanTotals(rows);
   const mixedCount = rows.filter(isMixedSale).length;
   const needRetype = sales.filter((s) => retypeLines(s).length > 0);
   const thisMonth = today.slice(0, 7);
@@ -83,6 +84,16 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
         <Tile label="약정갱신" value={`${sum.renewUnits}건`} />
         {WIRED_PRODUCTS.map((x) => (
           <Tile key={x} label={x} value={`${sum.products[x]}건`} />
+        ))}
+      </section>
+
+      <section aria-label="동판 종류별 건수" className="mb-3 grid grid-cols-3 gap-2">
+        {(["순동", "약동", "신동"] as const).map((d) => (
+          <div key={d} className="rounded-xl border border-line bg-white px-3 py-2">
+            <p className="text-xs text-ink-sub">{d}</p>
+            <p className="mt-0.5 text-lg font-bold tabular-nums">{dong[d].count}건</p>
+            {dong[d].missing > 0 && <p className="text-xs text-amber-700">건수 미입력 접수 {dong[d].missing}건</p>}
+          </div>
         ))}
       </section>
 
@@ -156,7 +167,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
                       <td className="px-3 py-2.5 text-right whitespace-nowrap text-emerald-700">{won(b.secured)}</td>
                       <td className="px-3 py-2.5 text-right whitespace-nowrap text-rose-600">−{won(b.benefit)}</td>
                       <td className="px-3 py-2.5 text-right whitespace-nowrap font-semibold">{signedWon(b.remaining)}</td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">{s.dongpan || <span className="text-ink-muted">-</span>}</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">{dongpanDisplay(s.dongpan) || <span className="text-ink-muted">-</span>}</td>
                       <td className="px-3 py-2.5"><OpenBadge sale={s} today={today} /></td>
                       <td className="px-3 py-2.5">{s.memo.trim() ? <MemoBadge status={s.memoStatus} /> : <span className="text-ink-muted">-</span>}</td>
                     </tr>
@@ -180,6 +191,7 @@ function Body({ sales, today }: { sales: WiredSale[]; today: string }) {
                       <span className="text-sm text-ink-sub tabular-nums">{lineText(s.line)}</span>
                     </div>
                     <div className="mt-1.5 text-sm"><UnitList sale={s} numbers={numbers} showSaleType /></div>
+                    {s.dongpan && <div className="mt-1.5 text-xs text-ink-sub">동판 {dongpanDisplay(s.dongpan)}</div>}
                     <div className="mt-1.5 text-xs text-ink-sub tabular-nums">잔여 <b className="text-ink">{signedWon(b.remaining)}</b> (확보 {won(b.secured)} − 고객혜택 {won(b.benefit)})</div>
                   </button>
                 </li>
