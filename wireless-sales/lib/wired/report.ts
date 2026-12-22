@@ -61,6 +61,7 @@ const LABELS: [string, Key][] = [
   ["그외", "other"],
   ["충청정책(스팟)", "spot"],
   ["충청정책", "spot"],
+  ["고객혜택(kos제외)", "benefit"],
   ["고객혜택", "benefit"],
   ["고객명", "customer"],
   ["접속번호", "line"],
@@ -75,7 +76,30 @@ const LABELS: [string, Key][] = [
   ["점장관리", "memo"],
 ];
 
+/** 분석 카드 수정에 쓰는 원문 칸. 오류가 있던 금액·상품도 원문 그대로 보존한다. */
+export const WIRED_EDIT_FIELDS = [
+  ["saleType", "판매구분"], ["customer", "고객명"], ["line", "접속번호"], ["seller", "판매자"],
+  ["products", "상품명"], ["receivedAt", "접수일"], ["scheduledAt", "개통일"], ["plan", "요금제"],
+  ["kos", "확보금액(KOS제외)"], ["other", "그외(스팟제외)"], ["otherNames", "그외 정책명"],
+  ["benefit", "고객혜택"], ["benefitNo", "고객혜택번호"], ["spot", "충청정책(스팟)"],
+  ["dongpan", "동판"], ["memo", "점장관리"],
+] as const satisfies readonly (readonly [Key, string])[];
+export type WiredEditValues = Record<Key, string>;
+
+export function editedWiredReport(values: WiredEditValues, index: number, today: string, staff: readonly string[]): WiredReport {
+  // 같은 보고의 값만 재검증. 점장관리 내용은 별도로 보존 (줄 안의 콜론도 메모).
+  const lines = WIRED_EDIT_FIELDS.filter(([k]) => k !== "memo").map(([k, label]) => `${label}: ${values[k].replace(/[\r\n]+/g, " ")}`);
+  const report = parseOne(lines, index, today, staff);
+  report.fields.memo = values.memo;
+  report.editValues.memo = values.memo;
+  report.source += "\n점장관리: " + values.memo;
+  const err = wiredInputError(report.fields);
+  if (err && !report.errors.includes(err)) report.errors.push(err);
+  return report;
+}
+
 export interface WiredReport {
+  editValues: WiredEditValues;
   source: string;
   /** 붙여넣은 보고 순서 (1부터) */
   index: number;
@@ -391,7 +415,7 @@ function parseOne(lines: string[], index: number, today: string, staff: readonly
     if (e) errors.push(e);
   }
   if (products.length > 0 && !get("plan")) warnings.push("요금제가 비어 있습니다.");
-  return { source: lines.join("\n").trim(), index, fields, errors, warnings, sellerUnknown: !!get("seller") && seller.unknown, saleTypeUnknown: !saleType, planError: planned.error, otherNameMissing };
+  return { editValues: Object.fromEntries(WIRED_EDIT_FIELDS.map(([k]) => [k, k === "memo" ? memo : get(k)])) as WiredEditValues, source: lines.join("\n").trim(), index, fields, errors, warnings, sellerUnknown: !!get("seller") && seller.unknown, saleTypeUnknown: !saleType, planError: planned.error, otherNameMissing };
 }
 
 function trimBlankLines(lines: string[]): string {
